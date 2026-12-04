@@ -1,0 +1,3 @@
+/target
+/examples/bevy_preview/target
+*.out.glb

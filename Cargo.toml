@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/tritou_anim_core", "crates/tritou_anim"]
+exclude = ["examples/bevy_preview"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+tritou_anim_core = { path = "crates/tritou_anim_core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+glam = "0.33"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+png = "0.18"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev.package."*"]
+opt-level = 3

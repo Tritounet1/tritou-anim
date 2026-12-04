@@ -1,0 +1,19 @@
+[package]
+name = "bevy_preview"
+description = "Plays a tritou-anim GLB in Bevy 0.20 (rigid node animation, looping clips)."
+version = "0.2.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+tritou_anim_core = { path = "../../crates/tritou_anim_core" }
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "tonemapping_luts"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev.package."*"]
+opt-level = 3

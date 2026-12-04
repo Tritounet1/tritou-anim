@@ -1,0 +1,426 @@
+{
+  "ops": [
+    {
+      "op": "set_pivot",
+      "part": "wheel_1_l",
+      "anchor": "center"
+    },
+    {
+      "op": "parent",
+      "part": "hub_1_l",
+      "parent": "wheel_1_l"
+    },
+    {
+      "op": "set_pivot",
+      "part": "wheel_1_r",
+      "anchor": "center"
+    },
+    {
+      "op": "parent",
+      "part": "hub_1_r",
+      "parent": "wheel_1_r"
+    },
+    {
+      "op": "set_pivot",
+      "part": "wheel_2_l",
+      "anchor": "center"
+    },
+    {
+      "op": "parent",
+      "part": "hub_2_l",
+      "parent": "wheel_2_l"
+    },
+    {
+      "op": "set_pivot",
+      "part": "wheel_2_r",
+      "anchor": "center"
+    },
+    {
+      "op": "parent",
+      "part": "hub_2_r",
+      "parent": "wheel_2_r"
+    },
+    {
+      "op": "set_pivot",
+      "part": "wheel_3_l",
+      "anchor": "center"
+    },
+    {
+      "op": "parent",
+      "part": "hub_3_l",
+      "parent": "wheel_3_l"
+    },
+    {
+      "op": "set_pivot",
+      "part": "wheel_3_r",
+      "anchor": "center"
+    },
+    {
+      "op": "parent",
+      "part": "hub_3_r",
+      "parent": "wheel_3_r"
+    },
+    {
+      "op": "set_pivot",
+      "part": "turret",
+      "anchor": "bottom"
+    },
+    {
+      "op": "set_pivot",
+      "part": "mantlet",
+      "anchor": "center"
+    },
+    {
+      "op": "parent",
+      "part": "barrel",
+      "parent": "mantlet"
+    },
+    {
+      "op": "parent",
+      "part": "mantlet",
+      "parent": "turret"
+    },
+    {
+      "op": "set_pivot",
+      "part": "mast",
+      "anchor": "bottom"
+    },
+    {
+      "op": "clip",
+      "name": "drive",
+      "loop": true,
+      "duration": 1.2,
+      "tracks": [
+        {
+          "part": "wheel_1_l",
+          "channel": "rotation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 1.2,
+              "v": [
+                0,
+                0,
+                -360
+              ]
+            }
+          ]
+        },
+        {
+          "part": "wheel_1_r",
+          "channel": "rotation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 1.2,
+              "v": [
+                0,
+                0,
+                -360
+              ]
+            }
+          ]
+        },
+        {
+          "part": "wheel_2_l",
+          "channel": "rotation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 1.2,
+              "v": [
+                0,
+                0,
+                -360
+              ]
+            }
+          ]
+        },
+        {
+          "part": "wheel_2_r",
+          "channel": "rotation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 1.2,
+              "v": [
+                0,
+                0,
+                -360
+              ]
+            }
+          ]
+        },
+        {
+          "part": "wheel_3_l",
+          "channel": "rotation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 1.2,
+              "v": [
+                0,
+                0,
+                -360
+              ]
+            }
+          ]
+        },
+        {
+          "part": "wheel_3_r",
+          "channel": "rotation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 1.2,
+              "v": [
+                0,
+                0,
+                -360
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "op": "clip",
+      "name": "turret_scan",
+      "loop": true,
+      "duration": 8,
+      "tracks": [
+        {
+          "part": "turret",
+          "channel": "rotation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 2,
+              "v": [
+                0,
+                40,
+                0
+              ]
+            },
+            {
+              "t": 6,
+              "v": [
+                0,
+                -40,
+                0
+              ]
+            },
+            {
+              "t": 8,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "part": "mantlet",
+          "channel": "rotation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 3,
+              "v": [
+                0,
+                0,
+                12
+              ]
+            },
+            {
+              "t": 5,
+              "v": [
+                0,
+                0,
+                -4
+              ]
+            },
+            {
+              "t": 8,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "part": "mast",
+          "channel": "rotation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 1,
+              "v": [
+                3,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 3,
+              "v": [
+                -3,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 4,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 8,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "op": "clip",
+      "name": "fire",
+      "duration": 0.6,
+      "tracks": [
+        {
+          "part": "barrel",
+          "channel": "translation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 0.05,
+              "v": [
+                -0.18,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 0.6,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "part": "turret",
+          "channel": "translation",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 0.05,
+              "v": [
+                -0.02,
+                0,
+                0
+              ]
+            },
+            {
+              "t": 0.3,
+              "v": [
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

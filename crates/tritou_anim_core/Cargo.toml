@@ -1,0 +1,20 @@
+[package]
+name = "tritou_anim_core"
+description = "Headless glTF animation kernel for AI agents: pivots, hierarchy and keyframed clips on GLB files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+glam.workspace = true
+thiserror.workspace = true
+png.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
