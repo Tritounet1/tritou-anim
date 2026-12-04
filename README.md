@@ -30,7 +30,7 @@ Forma (ou autre)  ──GLB à pièces──▶  tritou-anim  ──GLB animé�
 ## Installation
 
 ```sh
-cargo install --git https://github.com/Tritounet1/tritou-anim --tag v0.2.0 --locked tritou_anim
+cargo install --git https://github.com/Tritounet1/tritou-anim --tag v0.2.1 --locked tritou_anim
 # ou, depuis un clone :
 cargo install --path crates/tritou_anim
 ```

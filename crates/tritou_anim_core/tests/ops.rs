@@ -405,3 +405,19 @@ fn animated_export_has_a_single_scene_root_for_bevy() {
         13
     );
 }
+
+#[test]
+fn removing_a_clip_created_in_the_script_drops_both_from_the_log() {
+    let mut doc = walker();
+    doc.apply(op(json!({
+        "op": "clip", "name": "tmp",
+        "tracks": [{ "part": "head", "channel": "rotation", "keys": [{ "t": 0, "v": [0, 0, 0] }, { "t": 1, "v": [0, 0, 10] }] }]
+    })))
+    .unwrap();
+    doc.apply(op(json!({ "op": "remove_clip", "name": "tmp" })))
+        .unwrap();
+    assert!(doc.ops().is_empty(), "{:?}", doc.ops().len());
+    doc.apply(op(json!({ "op": "remove_clip", "name": "from_file" })))
+        .unwrap();
+    assert_eq!(doc.ops().len(), 1);
+}

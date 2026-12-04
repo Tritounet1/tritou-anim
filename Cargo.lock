@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "tritou_anim"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "serde",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "tritou_anim_core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "glam",
  "gltf",

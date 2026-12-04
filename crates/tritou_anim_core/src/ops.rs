@@ -184,8 +184,12 @@ impl Document {
                 self.ops.retain(|o| !matches!(o, Op::Clip { name: n, .. } | Op::RemoveClip { name: n } if n == name));
             }
             Op::RemoveClip { name } => {
+                let before = self.ops.len();
                 self.ops
                     .retain(|o| !matches!(o, Op::Clip { name: n, .. } if n == name));
+                if self.ops.len() < before {
+                    return;
+                }
             }
             _ => {}
         }
