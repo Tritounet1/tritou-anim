@@ -4,7 +4,17 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use tritou_anim_core::{Document, Op, RenderOptions};
 
-const DEFAULT_PROTOCOL: &str = "2025-06-18";
+/// MCP protocol versions this server speaks, newest first. Only the basic `tools` capability is
+/// used, which all of them share.
+const SUPPORTED_PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// The version to answer `initialize` with: the client's if supported, otherwise our newest
+/// (the client then decides whether it can go on).
+fn negotiate_protocol(requested: Option<&str>) -> &'static str {
+    requested
+        .and_then(|r| SUPPORTED_PROTOCOLS.iter().copied().find(|v| *v == r))
+        .unwrap_or(SUPPORTED_PROTOCOLS[0])
+}
 
 const INSTRUCTIONS: &str = "tritou-anim animates existing GLB models (for example Forma exports) by moving parts rigidly. \
 Workflow: anim_open a .glb, anim_inspect to read part names, pivots and bounds, then fix pivots (anim_set_pivot) and \
@@ -456,10 +466,7 @@ fn handle(session: &mut Session, message: Value) -> Option<Value> {
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     Some(match method {
         "initialize" => {
-            let version = params
-                .get("protocolVersion")
-                .and_then(Value::as_str)
-                .unwrap_or(DEFAULT_PROTOCOL);
+            let version = negotiate_protocol(params.get("protocolVersion").and_then(Value::as_str));
             response(
                 id,
                 json!({
@@ -549,6 +556,25 @@ mod tests {
             json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool, "arguments": args } }),
         )
         .expect("a reply")
+    }
+
+    fn initialize(version: Value) -> Value {
+        let reply = handle(
+            &mut session(),
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": version } }),
+        )
+        .unwrap();
+        reply["result"]["protocolVersion"].clone()
+    }
+
+    #[test]
+    fn initialize_negotiates_a_supported_protocol_version() {
+        assert_eq!(initialize(json!("2025-06-18")), json!("2025-06-18"));
+        assert_eq!(initialize(json!("2024-11-05")), json!("2024-11-05"));
+        let newest = json!(SUPPORTED_PROTOCOLS[0]);
+        assert_eq!(initialize(json!("1999-01-01")), newest);
+        assert_eq!(initialize(json!("2099-12-31")), newest);
+        assert_eq!(initialize(Value::Null), newest);
     }
 
     #[test]
