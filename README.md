@@ -18,7 +18,7 @@ Forma (or other)  ──GLB with parts──▶  tritou-anim  ──animated GLB
 | Pivots (bounding-box anchors or explicit point), without moving the geometry | Named sockets, clip presets (`spin`, `recoil`…) (v0.3) |
 | Hierarchy (`parent`) without moving the parts | Rigid skeleton, then smooth weights, IK, VAT export |
 | Clips: rotation / translation / scale, `linear` or `step`, looping, duration | Separate `.gltf` + `.bin` files, quantized or Draco meshes |
-| Rotations > 180° split automatically (a full turn is 0 → 360) | |
+| Rotations split automatically: a full turn is 0 → 360, and keys turning several axes at once follow their Euler path | |
 | **Preview**: PNG contact sheet of several instants of a clip, software rendering (no GPU) | |
 | **Check**: parts that interpenetrate or sink below the ground during a clip | |
 | Meshes shared by Forma (deduplicated wheels) handled | |

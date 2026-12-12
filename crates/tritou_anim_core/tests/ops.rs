@@ -192,6 +192,66 @@ fn spin_clip_is_subdivided_and_loops_cleanly() {
     assert!((clip.duration - 4.0).abs() < 1e-6);
 }
 
+/// Largest angle (degrees) between the exported, slerped rotation and the XYZ Euler path from
+/// `from` to `to` over one second.
+fn euler_path_deviation(from: [f64; 3], to: [f64; 3]) -> f64 {
+    use glam::{DQuat, EulerRot};
+    let euler = |v: [f64; 3]| {
+        DQuat::from_euler(
+            EulerRot::XYZ,
+            v[0].to_radians(),
+            v[1].to_radians(),
+            v[2].to_radians(),
+        )
+    };
+    let mut doc = walker();
+    doc.apply(op(json!({
+        "op": "clip", "name": "turn",
+        "tracks": [{ "part": "head", "channel": "rotation", "keys": [{ "t": 0, "v": from }, { "t": 1, "v": to }] }]
+    })))
+    .unwrap();
+    let gltf = validate(&doc.to_glb());
+    let blob = gltf.blob.clone().unwrap();
+    let channel = gltf.animations().next().unwrap().channels().next().unwrap();
+    let reader = channel.reader(|_| Some(&blob));
+    let times: Vec<f64> = reader.read_inputs().unwrap().map(f64::from).collect();
+    let quats: Vec<DQuat> = match reader.read_outputs().unwrap() {
+        gltf::animation::util::ReadOutputs::Rotations(r) => r
+            .into_f32()
+            .map(|q| DQuat::from_xyzw(q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64))
+            .collect(),
+        _ => panic!("rotations expected"),
+    };
+    let rest = euler([0.0; 3]);
+    (0..=200)
+        .map(|i| {
+            let t = i as f64 / 200.0;
+            let k = times.partition_point(|&x| x <= t).clamp(1, times.len() - 1) - 1;
+            let f = ((t - times[k]) / (times[k + 1] - times[k])).clamp(0.0, 1.0);
+            let played = quats[k].slerp(quats[k + 1], f);
+            let wanted = rest * euler([0, 1, 2].map(|c| from[c] + (to[c] - from[c]) * t));
+            played.angle_between(wanted).to_degrees()
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn combined_rotations_follow_their_euler_path() {
+    for (from, to) in [
+        ([0.0, 0.0, 0.0], [90.0, 90.0, 0.0]),
+        ([0.0, 0.0, 0.0], [90.0, 90.0, 90.0]),
+        ([0.0, 0.0, 0.0], [45.0, 45.0, 0.0]),
+        ([10.0, -30.0, 0.0], [180.0, 60.0, 20.0]),
+        ([0.0, 0.0, 0.0], [0.0, 360.0, 0.0]),
+    ] {
+        let deviation = euler_path_deviation(from, to);
+        assert!(
+            deviation < 1.5,
+            "{from:?} -> {to:?} strays {deviation:.2} degrees from its Euler path"
+        );
+    }
+}
+
 #[test]
 fn loop_with_a_jump_warns_and_duration_adds_a_hold_key() {
     let mut doc = walker();

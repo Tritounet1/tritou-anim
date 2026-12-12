@@ -18,7 +18,8 @@ Parent parts so they move together: barrel -> turret -> hull, weapon -> arm. Par
 Clip keys: t in seconds, v is [x, y, z]; rotation v is XYZ Euler in degrees around the part's own axes. \
 mode relative (default) adds v to the rest pose (translation offset, rotation applied after the rest rotation, scale multiplier), \
 so [0,0,0] is the rest pose; mode absolute writes v as the local value. \
-A full turn is keys 0 -> 360 (large rotations are subdivided automatically). For a looping clip the first and last keys \
+A full turn is keys 0 -> 360 (large rotations, and keys that turn several axes at once, are subdivided automatically \
+so the motion follows the Euler angles in between). For a looping clip the first and last keys \
 must match or the part jumps at each loop; set `duration` to hold the last pose until the end. \
 Several parts can move in one clip (one track per part and channel). \
 After each clip, LOOK at it with anim_preview (a contact sheet of frames across the clip) and run anim_check, \
