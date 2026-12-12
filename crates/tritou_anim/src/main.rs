@@ -44,8 +44,11 @@ enum Command {
         frames: usize,
         #[arg(long, value_delimiter = ',')]
         times: Vec<f64>,
+        /// Camera angle around +Y in degrees. For a model facing +Z: -90 front, 90 back,
+        /// 0 from +X (a character's left side), 180 from -X; -60 is a three-quarter front view
         #[arg(long, default_value_t = -60.0, allow_negative_numbers = true)]
         azimuth: f64,
+        /// Camera height angle in degrees: 0 level, 90 top view
         #[arg(long, default_value_t = 25.0, allow_negative_numbers = true)]
         elevation: f64,
         #[arg(long, default_value_t = 1.0)]

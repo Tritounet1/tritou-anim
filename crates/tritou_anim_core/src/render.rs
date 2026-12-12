@@ -9,7 +9,11 @@ pub struct RenderOptions {
     pub frame_width: u32,
     pub frame_height: u32,
     pub columns: u32,
+    /// Degrees around +Y; the camera looks from direction `(cos a, 0, -sin a)`. For a model
+    /// facing +Z: -90 = front, 90 = back, 0 = from +X, 180 = from -X. Default -60 (three-quarter
+    /// front view from the +X side).
     pub azimuth: f64,
+    /// Degrees above the horizon: 0 = level, 90 = top view.
     pub elevation: f64,
     pub zoom: f64,
 }
@@ -391,5 +395,38 @@ fn label(frame: &mut [u8], fw: usize, text: &str) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn eye_dir(azimuth: f64, elevation: f64) -> DVec3 {
+        let bounds = Aabb {
+            min: DVec3::splat(-1.0),
+            max: DVec3::splat(1.0),
+        };
+        let opts = RenderOptions {
+            azimuth,
+            elevation,
+            ..RenderOptions::default()
+        };
+        Camera::new(&bounds, &opts).eye.normalize()
+    }
+
+    /// The documented views: models (Forma characters) face +Z.
+    #[test]
+    fn documented_azimuths_match_the_camera() {
+        assert!(eye_dir(-90.0, 0.0).abs_diff_eq(DVec3::Z, 1e-9), "front");
+        assert!(eye_dir(90.0, 0.0).abs_diff_eq(-DVec3::Z, 1e-9), "back");
+        assert!(eye_dir(0.0, 0.0).abs_diff_eq(DVec3::X, 1e-9), "+X side");
+        assert!(eye_dir(180.0, 0.0).abs_diff_eq(-DVec3::X, 1e-9), "-X side");
+        assert!(eye_dir(0.0, 89.0).y > 0.99, "top");
+        let default = eye_dir(-60.0, 0.0);
+        assert!(
+            default.z > default.x && default.x > 0.0,
+            "three-quarter front from +X"
+        );
     }
 }

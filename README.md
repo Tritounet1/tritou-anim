@@ -44,6 +44,7 @@ tritou-anim inspect model.glb --json
 tritou-anim apply model.glb -s script.json -o model_animated.glb
 tritou-anim script model_animated.glb    # the embedded script, to replay on a new version of the model
 tritou-anim render model_animated.glb --clip walk -o walk.png   # 6-frame contact sheet (--frames, --times 0,0.5)
+tritou-anim render model.glb --azimuth -90 --elevation 0 -o front.png   # front view of a model facing +Z
 tritou-anim check model_animated.glb --clip walk                # interpenetrations and parts below the ground
 tritou-anim mcp                          # MCP server on stdio
 ```
@@ -82,6 +83,13 @@ claude mcp add tritou-anim -- /path/to/tritou-anim mcp
 
 The server sends its instructions to the model on initialization (conventions, order of work): after each clip,
 the model looks at the preview and runs the check before exporting.
+
+## Preview camera
+
+`azimuth` turns the camera around +Y: it looks from direction `(cos a, 0, -sin a)`. For a model that faces +Z
+(Forma characters do): `-90` is the front view, `90` the back, `0` the side seen from +X (the character's left),
+`180` the side seen from -X. The default, `-60`, is a three-quarter front view from the +X side. `elevation` is the
+height angle: `0` level, `90` top view (default `25`).
 
 ## Collision check
 

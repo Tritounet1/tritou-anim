@@ -141,8 +141,8 @@ fn tools() -> Value {
                     "clip": str_schema("Clip to sample; omit for the rest pose."),
                     "frames": { "type": "integer", "minimum": 1, "maximum": 24, "description": "Number of frames spread over the clip (default 6)." },
                     "times": { "type": "array", "items": { "type": "number", "minimum": 0 }, "maxItems": 24, "description": "Explicit times in seconds, instead of frames." },
-                    "azimuth": { "type": "number", "description": "Horizontal camera angle in degrees around +Y (default -60: front-left three-quarter view, front = +X)." },
-                    "elevation": { "type": "number", "description": "Camera height angle in degrees (default 25)." },
+                    "azimuth": { "type": "number", "description": "Horizontal camera angle in degrees around +Y; the camera looks from direction (cos a, 0, -sin a). For a model facing +Z (Forma characters): -90 = front, 90 = back, 0 = from +X (the character's left side), 180 = from -X (its right side). Default -60: three-quarter front view from the +X side." },
+                    "elevation": { "type": "number", "description": "Camera height angle in degrees: 0 = level, 90 = top view, negative = from below (default 25)." },
                     "zoom": { "type": "number", "description": "Zoom factor (default 1)." }
                 }
             }
