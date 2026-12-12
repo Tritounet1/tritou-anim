@@ -77,7 +77,7 @@ claude mcp add tritou-anim -- /path/to/tritou-anim mcp
 | `anim_apply` | Several operations at once, all or nothing |
 | `anim_preview` | PNG contact sheet of several instants of a clip (or of the rest pose), same camera for every frame |
 | `anim_check` | Parts that interpenetrate more than at rest, or go below the ground, during a clip |
-| `anim_export` | Writes the animated GLB |
+| `anim_export` | Writes the animated GLB (creating missing directories) and returns its absolute path |
 | `anim_script` | The replayable script of the applied operations |
 
 The server sends its instructions to the model on initialization (conventions, order of work): after each clip,

@@ -128,8 +128,8 @@ fn tools() -> Value {
         },
         {
             "name": "anim_export",
-            "description": "Write the animated model to a .glb file (default: <name>_animated.glb next to the opened file).",
-            "inputSchema": { "type": "object", "properties": { "path": str_schema("Output .glb path.") } }
+            "description": "Write the animated model to a .glb file (default: <name>_animated.glb next to the opened file). Missing directories are created; the result gives the absolute path written.",
+            "inputSchema": { "type": "object", "properties": { "path": str_schema("Output .glb path (a relative path is resolved against the server's working directory).") } }
         },
         {
             "name": "anim_preview",
@@ -355,8 +355,7 @@ impl Session {
                     None => default_output(self.source.as_deref().ok_or("no model is open")?),
                 };
                 let bytes = self.doc()?.to_glb();
-                std::fs::write(&path, &bytes)
-                    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                let path = crate::write_output(&path, &bytes)?;
                 let clips: Vec<String> = self
                     .doc()?
                     .inspect()
@@ -601,6 +600,29 @@ mod tests {
         assert!(r.to_string().contains("node 999"), "{r}");
         let r = call(&mut s, 3, "anim_inspect", json!({}));
         assert_eq!(r["result"]["isError"], json!(false), "{r}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_creates_missing_directories_and_returns_the_absolute_path() {
+        let dir = std::env::temp_dir().join(format!("tritou-anim-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = dir.join("not/yet/there/walker.glb");
+        let mut s = session();
+        call(
+            &mut s,
+            1,
+            "anim_open",
+            json!({ "path": fixture("walker.glb") }),
+        );
+        let r = call(&mut s, 2, "anim_export", json!({ "path": target }));
+        assert_eq!(r["result"]["isError"], json!(false), "{r}");
+        let body: Value =
+            serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let written = PathBuf::from(body["path"].as_str().unwrap());
+        assert!(written.is_absolute(), "{written:?}");
+        assert!(written.is_file(), "{written:?}");
+        assert_eq!(written, std::fs::canonicalize(&target).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
