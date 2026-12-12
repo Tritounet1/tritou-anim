@@ -38,7 +38,11 @@ fn shared_mesh_glb() -> Vec<u8> {
         "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }],
         "buffers": [{ "byteLength": 36 }]
     });
-    let mut text = serde_json::to_vec(&json).unwrap();
+    glb_from(&json, &bin)
+}
+
+fn glb_from(json: &serde_json::Value, bin: &[u8]) -> Vec<u8> {
+    let mut text = serde_json::to_vec(json).unwrap();
     while !text.len().is_multiple_of(4) {
         text.push(b' ');
     }
@@ -52,7 +56,7 @@ fn shared_mesh_glb() -> Vec<u8> {
     out.extend_from_slice(&text);
     out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
     out.extend_from_slice(b"BIN\0");
-    out.extend_from_slice(&bin);
+    out.extend_from_slice(bin);
     out
 }
 
@@ -151,6 +155,68 @@ fn parent_keeps_world_placement_and_pivot_of_parent_keeps_children() {
     );
     assert!(close(b.min, a.min) && close(b.max, a.max));
     validate(&doc.to_glb());
+}
+
+/// Scene 0 shows `a` and `b`, scene 1 shows `b` and `c`; `d` is a child of `b`.
+fn two_scenes_glb() -> Vec<u8> {
+    let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let bin: Vec<u8> = positions.iter().flat_map(|v| v.to_le_bytes()).collect();
+    glb_from(
+        &json!({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [{ "nodes": [0, 1] }, { "nodes": [1, 2] }],
+            "nodes": [
+                { "name": "a", "mesh": 0 },
+                { "name": "b", "mesh": 0, "children": [3], "translation": [2.0, 0.0, 0.0] },
+                { "name": "c", "mesh": 0, "translation": [4.0, 0.0, 0.0] },
+                { "name": "d", "mesh": 0, "translation": [0.0, 1.0, 0.0] }
+            ],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+            "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] }],
+            "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }],
+            "buffers": [{ "byteLength": 36 }]
+        }),
+        &bin,
+    )
+}
+
+fn scene_roots(doc: &Document) -> Vec<Vec<String>> {
+    validate(&doc.to_glb())
+        .scenes()
+        .map(|s| {
+            let mut names: Vec<String> = s.nodes().map(|n| n.name().unwrap().to_string()).collect();
+            names.sort();
+            names
+        })
+        .collect()
+}
+
+#[test]
+fn moving_a_part_to_the_root_keeps_it_in_its_own_scenes() {
+    let mut doc = Document::from_glb(&two_scenes_glb()).unwrap();
+    // `c` is already a root of scene 1: nothing to do, it must not jump to scene 0.
+    doc.apply(op(json!({ "op": "parent", "part": "c" })))
+        .unwrap();
+    assert_eq!(scene_roots(&doc), [vec!["a", "b"], vec!["b", "c"]]);
+    // `d` is shown in both scenes through `b`: as a root it must stay in both.
+    doc.apply(op(json!({ "op": "parent", "part": "d" })))
+        .unwrap();
+    assert_eq!(
+        scene_roots(&doc),
+        [vec!["a", "b", "d"], vec!["b", "c", "d"]]
+    );
+    assert!(close(part(&doc.inspect(), "d").pivot, [2.0, 1.0, 0.0]));
+    // `c` under `b`, then back to the root: it is shown in b's scenes.
+    doc.apply(op(json!({ "op": "parent", "part": "c", "parent": "b" })))
+        .unwrap();
+    assert_eq!(scene_roots(&doc), [vec!["a", "b", "d"], vec!["b", "d"]]);
+    doc.apply(op(json!({ "op": "parent", "part": "c" })))
+        .unwrap();
+    assert_eq!(
+        scene_roots(&doc),
+        [vec!["a", "b", "c", "d"], vec!["b", "c", "d"]]
+    );
 }
 
 #[test]

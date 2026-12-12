@@ -318,13 +318,10 @@ impl Document {
     fn reparent(&mut self, part: &str, parent: Option<&str>) -> Result<Vec<String>> {
         let child = self.find_part(part)?;
         let parent = parent.map(|p| self.find_part(p)).transpose()?;
-        let is_root = self.parents()[child].is_none()
-            && self
-                .array("scenes")
-                .get(self.default_scene())
-                .and_then(|s| s.get("nodes"))
-                .and_then(Value::as_array)
-                .is_some_and(|n| n.iter().any(|v| v.as_u64() == Some(child as u64)));
+        // Scenes that show the part (as a root, or through its top ancestor): moved to the root,
+        // it must stay in those scenes, not jump to the default one.
+        let scenes = self.scenes_showing(child);
+        let is_root = self.parents()[child].is_none() && !scenes.is_empty();
         if self.parents()[child] == parent && (parent.is_some() || is_root) {
             return Ok(Vec::new());
         }
@@ -373,7 +370,18 @@ impl Document {
                     children.push(json!(child));
                 }
             }
-            None => self.scene_roots_mut().push(json!(child)),
+            None if scenes.is_empty() => self.scene_roots_mut().push(json!(child)),
+            None => {
+                for s in scenes {
+                    let scene = &mut self.array_mut("scenes")[s];
+                    if !scene["nodes"].is_array() {
+                        scene["nodes"] = json!([]);
+                    }
+                    if let Some(nodes) = scene["nodes"].as_array_mut() {
+                        nodes.push(json!(child));
+                    }
+                }
+            }
         }
         self.set_local_trs(child, t, r.normalize(), s);
         Ok(Vec::new())

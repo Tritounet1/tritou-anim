@@ -662,6 +662,28 @@ Its clips and pivots are still in the model, but exporting will embed only the o
         }
     }
 
+    /// Indices of the scenes that list `node`'s top ancestor (or `node` itself) as a root.
+    pub(crate) fn scenes_showing(&self, node: usize) -> Vec<usize> {
+        let parents = self.parents();
+        let mut top = node;
+        for _ in 0..parents.len() {
+            match parents[top] {
+                Some(p) => top = p,
+                None => break,
+            }
+        }
+        self.array("scenes")
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                s.get("nodes")
+                    .and_then(Value::as_array)
+                    .is_some_and(|n| n.iter().any(|v| v.as_u64() == Some(top as u64)))
+            })
+            .map(|(k, _)| k)
+            .collect()
+    }
+
     pub(crate) fn detach(&mut self, i: usize) {
         for n in 0..self.node_count() {
             if let Some(children) = self
