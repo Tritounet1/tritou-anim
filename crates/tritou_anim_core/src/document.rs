@@ -390,9 +390,55 @@ Its clips and pivots are still in the model, but exporting will embed only the o
         })
     }
 
+    /// Whether `node` is a `root` wrapper added by an earlier export: marked as such (or, for
+    /// files from before the marker, named `root`/`root_N`), without mesh, transform or animation.
+    fn is_root_wrapper(&self, node: usize) -> bool {
+        let n = self.node(node);
+        let marked = n
+            .pointer("/extras/tritou_anim_root")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let legacy_name = n.get("name").and_then(Value::as_str).is_some_and(|name| {
+            name == "root"
+                || name
+                    .strip_prefix("root_")
+                    .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+        });
+        let (t, r, s) = self.local_trs(node);
+        (marked || legacy_name)
+            && ["mesh", "camera", "skin", "weights"]
+                .iter()
+                .all(|k| n.get(k).is_none())
+            && t.abs_diff_eq(DVec3::ZERO, 1e-9)
+            && r.abs_diff_eq(DQuat::IDENTITY, 1e-9)
+            && s.abs_diff_eq(DVec3::ONE, 1e-9)
+            && self.animated_channels(node).is_empty()
+    }
+
     fn wrap_scene_roots(&mut self) {
         let roots = self.scene_roots_mut().clone();
         if roots.len() <= 1 {
+            return;
+        }
+        let wrappers: Vec<usize> = roots
+            .iter()
+            .filter_map(|v| index_of(Some(v)))
+            .filter(|&r| self.is_root_wrapper(r))
+            .collect();
+        if let [wrapper] = wrappers[..] {
+            // Re-export of an edited file: reuse its wrapper instead of nesting a `root_1`.
+            let others: Vec<Value> = roots
+                .into_iter()
+                .filter(|v| index_of(Some(v)) != Some(wrapper))
+                .collect();
+            let node = self.node_mut(wrapper);
+            if !node["children"].is_array() {
+                node["children"] = json!([]);
+            }
+            if let Some(children) = node["children"].as_array_mut() {
+                children.extend(others);
+            }
+            *self.scene_roots_mut() = vec![json!(wrapper)];
             return;
         }
         let taken: BTreeSet<String> = (0..self.node_count()).map(|i| self.part_name(i)).collect();
@@ -401,7 +447,9 @@ Its clips and pivots are still in the model, but exporting will embed only the o
             .find(|n| !taken.contains(n))
             .unwrap_or_else(|| "root".into());
         let nodes = self.array_mut("nodes");
-        nodes.push(json!({ "name": name, "children": roots }));
+        nodes.push(
+            json!({ "name": name, "children": roots, "extras": { "tritou_anim_root": true } }),
+        );
         let root = nodes.len() - 1;
         *self.scene_roots_mut() = vec![json!(root)];
     }

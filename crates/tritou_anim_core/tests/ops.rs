@@ -492,6 +492,37 @@ fn animated_export_has_a_single_scene_root_for_bevy() {
 }
 
 #[test]
+fn re_editing_an_exported_file_does_not_nest_the_root_again() {
+    let mut doc = walker();
+    doc.apply(op(json!({
+        "op": "clip", "name": "nod",
+        "tracks": [{ "part": "head", "channel": "rotation", "keys": [{ "t": 0, "v": [0, 0, 0] }, { "t": 1, "v": [0, 0, 10] }] }]
+    })))
+    .unwrap();
+    let mut doc = Document::from_glb(&doc.to_glb()).unwrap();
+    // A part moved back to the scene root sits next to the `root` wrapper.
+    doc.apply(op(json!({ "op": "parent", "part": "antenna" })))
+        .unwrap();
+    let before = doc.inspect();
+    let out = Document::from_glb(&doc.to_glb()).unwrap().to_glb();
+    let gltf = validate(&out);
+    let roots: Vec<_> = gltf.scenes().next().unwrap().nodes().collect();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].name(), Some("root"));
+    assert_eq!(roots[0].children().count(), 13);
+    let after = Document::from_glb(&out).unwrap().inspect();
+    assert!(after.parts.iter().all(|p| p.name != "root_1"));
+    assert_eq!(after.parts.len(), 14);
+    for p in before.parts.iter().filter(|p| p.bounds.is_some()) {
+        let q = part(&after, &p.name);
+        assert!(close(
+            p.bounds.as_ref().unwrap().min,
+            q.bounds.as_ref().unwrap().min
+        ));
+    }
+}
+
+#[test]
 fn removing_a_clip_created_in_the_script_drops_both_from_the_log() {
     let mut doc = walker();
     doc.apply(op(json!({

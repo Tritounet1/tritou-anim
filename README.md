@@ -139,7 +139,7 @@ below).
 ## In Bevy (0.20)
 
 On export, an animated model with several roots is grouped under a `root` node: Bevy then creates **a single**
-`AnimationPlayer` per model. Looping is stored in `extras.loop` of each animation; the game decides whether to call
+`AnimationPlayer` per model. Re-exporting an edited file reuses that node rather than nesting a new one. Looping is stored in `extras.loop` of each animation; the game decides whether to call
 `repeat()`.
 
 ```rust
