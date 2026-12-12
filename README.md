@@ -103,8 +103,9 @@ recoiling into its mantlet) is reported too. The ground is the lowest point of t
 
 ## Operations
 
-A script is `{"ops": [...]}` (or the list itself). All coordinates are in **world space**, glTF:
-**+Y up**, metres, right-handed.
+A script is `{"ops": [...]}` (or the list itself). glTF conventions: **+Y up**, metres, right-handed.
+Pivot points (`anchor`, `at`, `offset`) are in **world space**; clip key values are **local** to the part (see
+below).
 
 ```jsonc
 { "op": "set_pivot", "part": "turret", "anchor": "bottom" }
@@ -125,7 +126,10 @@ A script is `{"ops": [...]}` (or the list itself). All coordinates are in **worl
   `mode` `relative` (default) | `absolute`.
 * In `relative` mode, `v` is added to the rest pose: an offset for translation, a rotation applied after the rest
   rotation (XYZ Euler angles in degrees, around the part's own axes), a factor for scale.
-  `[0, 0, 0]` is therefore the rest pose.
+  `[0, 0, 0]` is therefore the rest pose. In `absolute` mode, `v` is the part's local value.
+* Translation keys are in the **parent's frame**, not in world space: under a rotated or scaled parent the offset
+  turns and scales with it. They match world axes only for a part at the scene root, or whose ancestors have no
+  rotation or scale (the usual case after `set_pivot` and `parent` on a Forma model, which only add translations).
 * A looping clip must end the way it starts, otherwise the tool warns (the part would jump at each loop).
 * Order of work: pivots and hierarchy **before** clips. Moving the pivot of a part that is already animated is
   refused, rather than silently breaking the clip.

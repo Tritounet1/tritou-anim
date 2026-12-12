@@ -9,7 +9,9 @@ const DEFAULT_PROTOCOL: &str = "2025-06-18";
 const INSTRUCTIONS: &str = "tritou-anim animates existing GLB models (for example Forma exports) by moving parts rigidly. \
 Workflow: anim_open a .glb, anim_inspect to read part names, pivots and bounds, then fix pivots (anim_set_pivot) and \
 hierarchy (anim_parent) BEFORE creating clips, then anim_clip, then anim_export. \
-Conventions: glTF +Y up, metres, right-handed; pivots, `at` points and bounds are world-space. \
+Conventions: glTF +Y up, metres, right-handed; pivots, `at` points and bounds are world-space, \
+but clip key values are local: a translation v is an offset in the PARENT's frame (it turns and scales with a rotated or \
+scaled parent; it matches world axes only when no ancestor is rotated or scaled). \
 A pivot is the point a part rotates around: a turret pivots at the centre of its base (anchor bottom), a wheel at its centre, \
 a door at its hinge edge (anchor min_x/max_x/min_z/max_z, or an explicit `at`). \
 Parent parts so they move together: barrel -> turret -> hull, weapon -> arm. Parenting keeps every part where it is. \
@@ -50,7 +52,7 @@ fn track_schema() -> Value {
                     "additionalProperties": false,
                     "properties": {
                         "t": { "type": "number", "minimum": 0, "description": "Time in seconds." },
-                        "v": vec3_schema("[x, y, z]. Rotation: Euler degrees. Translation: metres. Scale: factors.")
+                        "v": vec3_schema("[x, y, z]. Rotation: Euler degrees around the part's own axes. Translation: metres in the parent's frame (not world space). Scale: factors.")
                     }
                 }
             }

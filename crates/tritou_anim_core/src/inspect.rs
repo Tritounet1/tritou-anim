@@ -117,7 +117,7 @@ impl Document {
             })
             .collect();
         Inspection {
-            conventions: "glTF: +Y up, metres, right-handed. Positions, pivots and bounds are in world space. rotation_deg is XYZ Euler in the parent's frame.",
+            conventions: "glTF: +Y up, metres, right-handed. Positions, pivots and bounds are in world space. local (and clip translation keys) are in the parent's frame; rotation_deg is XYZ Euler.",
             parts,
             model_bounds: model.as_ref().map(bounds),
             clips: self.clips(),

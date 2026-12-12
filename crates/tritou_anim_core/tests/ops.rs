@@ -228,6 +228,31 @@ fn relative_translation_is_added_to_the_rest_pose() {
 }
 
 #[test]
+fn relative_translation_is_in_the_parent_frame() {
+    let mut doc = Document::from_glb(&shared_mesh_glb()).unwrap();
+    doc.apply_all(vec![
+        op(json!({ "op": "parent", "part": "wheel_1", "parent": "wheel_2" })),
+        op(json!({
+            "op": "clip", "name": "slide",
+            "tracks": [{ "part": "wheel_1", "channel": "translation", "keys": [{ "t": 0, "v": [0, 0, 0] }, { "t": 1, "v": [1, 0, 0] }] }]
+        })),
+    ])
+    .unwrap();
+    // wheel_2 is at x = 3 with scale x 2: wheel_1 (world x = 0) sits at local x = -1.5 ...
+    let rest = part(&doc.inspect(), "wheel_1").local.translation;
+    assert!(close(rest, [-1.5, 0.0, 0.0]), "{rest:?}");
+    let gltf = validate(&doc.to_glb());
+    let blob = gltf.blob.clone().unwrap();
+    let channel = gltf.animations().next().unwrap().channels().next().unwrap();
+    let values: Vec<[f32; 3]> = match channel.reader(|_| Some(&blob)).read_outputs().unwrap() {
+        gltf::animation::util::ReadOutputs::Translations(t) => t.collect(),
+        _ => panic!("translations expected"),
+    };
+    // ... and the key [1, 0, 0] is added in that scaled frame: 2 m in world space, not 1 m.
+    assert_eq!(values, vec![[-1.5, 0.0, 0.0], [-0.5, 0.0, 0.0]]);
+}
+
+#[test]
 fn animated_parts_cannot_get_a_new_pivot() {
     let mut doc = walker();
     doc.apply(op(json!({
