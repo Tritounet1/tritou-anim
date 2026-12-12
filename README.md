@@ -95,8 +95,10 @@ height angle: `0` level, `90` top view (default `25`).
 
 `check` samples the clip (48 instants by default) and compares every pair of parts that move relative to each
 other against the rest pose: an overlap already present at rest (a boot inside a leg) is ignored, only what the
-animation adds is reported, beyond a tolerance of 1 % of the model size. Parts are treated as their convex hull: a
-reported pair is something to look at (preview at the reported time), not a proof. An intended slide (a barrel
+animation adds is reported, beyond a tolerance of 1 % of the model size. The overlap test is coarse: a
+separating-axis test on 15 axes only (world axes, each part's own axes and their cross products), which amounts to
+comparing oriented bounding boxes, not convex hulls. Thin, diagonal or concave parts can therefore be reported
+without touching: a reported pair is something to look at (preview at the reported time), not a proof. An intended slide (a barrel
 recoiling into its mantlet) is reported too. The ground is the lowest point of the rest pose.
 
 ## Operations

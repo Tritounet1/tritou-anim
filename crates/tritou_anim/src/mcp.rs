@@ -149,7 +149,7 @@ fn tools() -> Value {
         },
         {
             "name": "anim_check",
-            "description": "Sample a clip and report pairs of parts that interpenetrate more than at rest, and parts that go below the ground (the lowest point of the rest pose).",
+            "description": "Sample a clip and report pairs of parts that interpenetrate more than at rest, and parts that go below the ground (the lowest point of the rest pose). The overlap test compares oriented bounding boxes, not exact shapes: confirm each reported pair with anim_preview at its time.",
             "inputSchema": {
                 "type": "object",
                 "required": ["clip"],
