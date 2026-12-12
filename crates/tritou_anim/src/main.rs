@@ -92,6 +92,9 @@ fn fmt3(v: [f64; 3]) -> String {
 }
 
 fn print_inspection(report: &Inspection) {
+    for warning in &report.warnings {
+        eprintln!("warning: {warning}");
+    }
     println!("{}", report.conventions);
     println!();
     println!(
@@ -154,6 +157,9 @@ fn run(cli: Cli) -> Result<(), String> {
             output,
         } => {
             let mut doc = load(&input)?;
+            for warning in doc.load_warnings() {
+                eprintln!("warning: {warning}");
+            }
             let text = std::fs::read_to_string(&script)
                 .map_err(|e| format!("cannot read {}: {e}", script.display()))?;
             let ops = parse_script(&text).map_err(|e| e.to_string())?;
@@ -171,6 +177,9 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Script { input } => {
             let doc = load(&input)?;
+            for warning in doc.load_warnings() {
+                eprintln!("warning: {warning}");
+            }
             let script = serde_json::json!({ "ops": doc.ops() });
             println!(
                 "{}",

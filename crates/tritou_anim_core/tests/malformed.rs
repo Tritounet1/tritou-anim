@@ -160,3 +160,25 @@ fn non_object_entries_are_refused() {
     refused(&model(|j| j["scenes"] = json!(["x"])), "scene 0");
     refused(&glb(&json!([1, 2, 3]), &[]), "object");
 }
+
+#[test]
+fn an_unreadable_embedded_script_is_reported_not_silently_dropped() {
+    let bytes = model(
+        |j| j["asset"]["extras"] = json!({ "tritou_anim": { "version": "9.9.9", "ops": [{ "op": "explode", "part": "box" }] } }),
+    );
+    let doc = Document::from_glb(&bytes).expect("the model itself is fine");
+    assert!(doc.ops().is_empty());
+    let warnings = doc.inspect().warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("9.9.9") && warnings[0].contains("explode"),
+        "{warnings:?}"
+    );
+    assert!(
+        Document::from_glb(&model(|_| {}))
+            .unwrap()
+            .inspect()
+            .warnings
+            .is_empty()
+    );
+}

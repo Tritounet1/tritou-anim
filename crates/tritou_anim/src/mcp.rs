@@ -370,7 +370,14 @@ impl Session {
                     &json!({ "ok": true, "path": path, "bytes": bytes.len(), "clips": clips }),
                 ))
             }
-            "anim_script" => Ok(text(&json!({ "ops": self.doc()?.ops() }))),
+            "anim_script" => {
+                let doc = self.doc()?;
+                let mut body = json!({ "ops": doc.ops() });
+                if !doc.load_warnings().is_empty() {
+                    body["warnings"] = json!(doc.load_warnings());
+                }
+                Ok(text(&body))
+            }
             other => Err(format!("unknown tool: {other}")),
         }
     }

@@ -33,6 +33,8 @@ pub struct Document {
     pub(crate) json: Value,
     pub(crate) bin: Vec<u8>,
     pub(crate) ops: Vec<Op>,
+    /// Problems found while loading that did not prevent it (reported by `inspect`).
+    pub(crate) load_warnings: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -146,11 +148,27 @@ fn f32_json(v: f64) -> Value {
 impl Document {
     pub fn from_glb(bytes: &[u8]) -> Result<Self> {
         let Glb { json, bin } = glb::parse(bytes)?;
+        let mut load_warnings = Vec::new();
         let ops = match json.pointer("/asset/extras/tritou_anim/ops") {
-            Some(v) => serde_json::from_value(v.clone()).unwrap_or_default(),
+            Some(v) => serde_json::from_value(v.clone()).unwrap_or_else(|e| {
+                let version = json
+                    .pointer("/asset/extras/tritou_anim/version")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                load_warnings.push(format!(
+                    "the operation script embedded in this file (written by tritou-anim {version}) could not be read and is ignored: {e}. \
+Its clips and pivots are still in the model, but exporting will embed only the operations applied from now on"
+                ));
+                Vec::new()
+            }),
             None => Vec::new(),
         };
-        let mut doc = Self { json, bin, ops };
+        let mut doc = Self {
+            json,
+            bin,
+            ops,
+            load_warnings,
+        };
         doc.validate()?;
         doc.normalize_matrices();
         Ok(doc)
@@ -390,6 +408,12 @@ impl Document {
 
     pub fn ops(&self) -> &[Op] {
         &self.ops
+    }
+
+    /// Problems found while loading the file that did not prevent it, e.g. an embedded script
+    /// that could not be read.
+    pub fn load_warnings(&self) -> &[String] {
+        &self.load_warnings
     }
 
     pub(crate) fn array(&self, key: &str) -> &[Value] {

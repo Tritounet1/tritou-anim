@@ -57,6 +57,8 @@ pub struct Inspection {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_bounds: Option<Bounds>,
     pub clips: Vec<ClipInfo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 fn r4(v: f64) -> f64 {
@@ -121,6 +123,7 @@ impl Document {
             parts,
             model_bounds: model.as_ref().map(bounds),
             clips: self.clips(),
+            warnings: self.load_warnings.clone(),
         }
     }
 
