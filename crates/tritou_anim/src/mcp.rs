@@ -374,6 +374,41 @@ impl Session {
     }
 }
 
+/// Tools that change the open model: on a panic their partial changes are rolled back.
+const MUTATING_TOOLS: &[&str] = &[
+    "anim_set_pivot",
+    "anim_parent",
+    "anim_clip",
+    "anim_remove_clip",
+    "anim_apply",
+];
+
+/// Runs one tool call so that a panic (a bug, or a file the loader did not foresee) becomes a
+/// tool error instead of killing the server and losing the session.
+fn guarded<T>(
+    session: &mut Session,
+    name: &str,
+    call: impl FnOnce(&mut Session) -> Result<T, String>,
+) -> Result<T, String> {
+    let snapshot = MUTATING_TOOLS.contains(&name).then(|| session.doc.clone());
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(session))) {
+        Ok(result) => result,
+        Err(payload) => {
+            if let Some(doc) = snapshot {
+                session.doc = doc;
+            }
+            let reason = payload
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".into());
+            Err(format!(
+                "internal error in {name}: {reason}. The open model is unchanged by this call; please report the bug"
+            ))
+        }
+    }
+}
+
 fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -434,7 +469,7 @@ fn handle(session: &mut Session, message: Value) -> Option<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-            let (content, is_error) = match session.call(name, args) {
+            let (content, is_error) = match guarded(session, name, |s| s.call(name, args)) {
                 Ok((body, image)) => {
                     let mut content = vec![json!({ "type": "text", "text": body })];
                     if let Some(png) = image {
@@ -479,4 +514,93 @@ pub fn serve() -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> Session {
+        Session {
+            doc: None,
+            source: None,
+        }
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(format!(
+            "{}/../../tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+    }
+
+    fn call(session: &mut Session, id: u64, tool: &str, args: Value) -> Value {
+        handle(
+            session,
+            json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool, "arguments": args } }),
+        )
+        .expect("a reply")
+    }
+
+    #[test]
+    fn a_panic_becomes_a_tool_error_and_rolls_back_the_model() {
+        let mut s = session();
+        let r = call(
+            &mut s,
+            1,
+            "anim_open",
+            json!({ "path": fixture("walker.glb") }),
+        );
+        assert_eq!(r["result"]["isError"], json!(false), "{r}");
+        let before = s.doc.as_ref().unwrap().inspect().parts.len();
+        let result: Result<(), String> = guarded(&mut s, "anim_apply", |s| {
+            s.doc.as_mut().unwrap().apply_all(vec![]).unwrap();
+            s.doc = None;
+            panic!("boom");
+        });
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("internal error") && err.contains("boom"),
+            "{err}"
+        );
+        assert_eq!(s.doc.as_ref().unwrap().inspect().parts.len(), before);
+    }
+
+    #[test]
+    fn a_malformed_file_is_an_error_and_the_server_keeps_its_session() {
+        let dir = std::env::temp_dir().join(format!("tritou-anim-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes = std::fs::read(fixture("walker.glb")).unwrap();
+        let json_len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+        let mut root: Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+        root["nodes"][0]["children"] = json!([999]);
+        let mut text = serde_json::to_vec(&root).unwrap();
+        while !text.len().is_multiple_of(4) {
+            text.push(b' ');
+        }
+        let bin = &bytes[20 + json_len..];
+        let mut out = Vec::new();
+        out.extend_from_slice(&bytes[0..8]);
+        out.extend_from_slice(&((12 + 8 + text.len() + bin.len()) as u32).to_le_bytes());
+        out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"JSON");
+        out.extend_from_slice(&text);
+        out.extend_from_slice(bin);
+        let bad = dir.join("bad.glb");
+        std::fs::write(&bad, out).unwrap();
+
+        let mut s = session();
+        call(
+            &mut s,
+            1,
+            "anim_open",
+            json!({ "path": fixture("walker.glb") }),
+        );
+        let r = call(&mut s, 2, "anim_open", json!({ "path": bad }));
+        assert_eq!(r["result"]["isError"], json!(true), "{r}");
+        assert!(r.to_string().contains("node 999"), "{r}");
+        let r = call(&mut s, 3, "anim_inspect", json!({}));
+        assert_eq!(r["result"]["isError"], json!(false), "{r}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
