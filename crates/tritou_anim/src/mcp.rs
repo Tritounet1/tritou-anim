@@ -4,19 +4,32 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use tritou_anim_core::{Document, Op, RenderOptions};
 
-const DEFAULT_PROTOCOL: &str = "2025-06-18";
+/// MCP protocol versions this server speaks, newest first. Only the basic `tools` capability is
+/// used, which all of them share.
+const SUPPORTED_PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// The version to answer `initialize` with: the client's if supported, otherwise our newest
+/// (the client then decides whether it can go on).
+fn negotiate_protocol(requested: Option<&str>) -> &'static str {
+    requested
+        .and_then(|r| SUPPORTED_PROTOCOLS.iter().copied().find(|v| *v == r))
+        .unwrap_or(SUPPORTED_PROTOCOLS[0])
+}
 
 const INSTRUCTIONS: &str = "tritou-anim animates existing GLB models (for example Forma exports) by moving parts rigidly. \
 Workflow: anim_open a .glb, anim_inspect to read part names, pivots and bounds, then fix pivots (anim_set_pivot) and \
 hierarchy (anim_parent) BEFORE creating clips, then anim_clip, then anim_export. \
-Conventions: glTF +Y up, metres, right-handed; pivots, `at` points and bounds are world-space. \
+Conventions: glTF +Y up, metres, right-handed; pivots, `at` points and bounds are world-space, \
+but clip key values are local: a translation v is an offset in the PARENT's frame (it turns and scales with a rotated or \
+scaled parent; it matches world axes only when no ancestor is rotated or scaled). \
 A pivot is the point a part rotates around: a turret pivots at the centre of its base (anchor bottom), a wheel at its centre, \
 a door at its hinge edge (anchor min_x/max_x/min_z/max_z, or an explicit `at`). \
 Parent parts so they move together: barrel -> turret -> hull, weapon -> arm. Parenting keeps every part where it is. \
 Clip keys: t in seconds, v is [x, y, z]; rotation v is XYZ Euler in degrees around the part's own axes. \
 mode relative (default) adds v to the rest pose (translation offset, rotation applied after the rest rotation, scale multiplier), \
 so [0,0,0] is the rest pose; mode absolute writes v as the local value. \
-A full turn is keys 0 -> 360 (large rotations are subdivided automatically). For a looping clip the first and last keys \
+A full turn is keys 0 -> 360 (large rotations, and keys that turn several axes at once, are subdivided automatically \
+so the motion follows the Euler angles in between). For a looping clip the first and last keys \
 must match or the part jumps at each loop; set `duration` to hold the last pose until the end. \
 Several parts can move in one clip (one track per part and channel). \
 After each clip, LOOK at it with anim_preview (a contact sheet of frames across the clip) and run anim_check, \
@@ -50,7 +63,7 @@ fn track_schema() -> Value {
                     "additionalProperties": false,
                     "properties": {
                         "t": { "type": "number", "minimum": 0, "description": "Time in seconds." },
-                        "v": vec3_schema("[x, y, z]. Rotation: Euler degrees. Translation: metres. Scale: factors.")
+                        "v": vec3_schema("[x, y, z]. Rotation: Euler degrees around the part's own axes. Translation: metres in the parent's frame (not world space). Scale: factors.")
                     }
                 }
             }
@@ -128,8 +141,8 @@ fn tools() -> Value {
         },
         {
             "name": "anim_export",
-            "description": "Write the animated model to a .glb file (default: <name>_animated.glb next to the opened file).",
-            "inputSchema": { "type": "object", "properties": { "path": str_schema("Output .glb path.") } }
+            "description": "Write the animated model to a .glb file (default: <name>_animated.glb next to the opened file). Missing directories are created; the result gives the absolute path written.",
+            "inputSchema": { "type": "object", "properties": { "path": str_schema("Output .glb path (a relative path is resolved against the server's working directory).") } }
         },
         {
             "name": "anim_preview",
@@ -141,15 +154,15 @@ fn tools() -> Value {
                     "clip": str_schema("Clip to sample; omit for the rest pose."),
                     "frames": { "type": "integer", "minimum": 1, "maximum": 24, "description": "Number of frames spread over the clip (default 6)." },
                     "times": { "type": "array", "items": { "type": "number", "minimum": 0 }, "maxItems": 24, "description": "Explicit times in seconds, instead of frames." },
-                    "azimuth": { "type": "number", "description": "Horizontal camera angle in degrees around +Y (default -60: front-left three-quarter view, front = +X)." },
-                    "elevation": { "type": "number", "description": "Camera height angle in degrees (default 25)." },
+                    "azimuth": { "type": "number", "description": "Horizontal camera angle in degrees around +Y; the camera looks from direction (cos a, 0, -sin a). For a model facing +Z (Forma characters): -90 = front, 90 = back, 0 = from +X (the character's left side), 180 = from -X (its right side). Default -60: three-quarter front view from the +X side." },
+                    "elevation": { "type": "number", "description": "Camera height angle in degrees: 0 = level, 90 = top view, negative = from below (default 25)." },
                     "zoom": { "type": "number", "description": "Zoom factor (default 1)." }
                 }
             }
         },
         {
             "name": "anim_check",
-            "description": "Sample a clip and report pairs of parts that interpenetrate more than at rest, and parts that go below the ground (the lowest point of the rest pose).",
+            "description": "Sample a clip and report pairs of parts that interpenetrate more than at rest, and parts that go below the ground (the lowest point of the rest pose). The overlap test compares oriented bounding boxes, not exact shapes: confirm each reported pair with anim_preview at its time.",
             "inputSchema": {
                 "type": "object",
                 "required": ["clip"],
@@ -355,8 +368,7 @@ impl Session {
                     None => default_output(self.source.as_deref().ok_or("no model is open")?),
                 };
                 let bytes = self.doc()?.to_glb();
-                std::fs::write(&path, &bytes)
-                    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                let path = crate::write_output(&path, &bytes)?;
                 let clips: Vec<String> = self
                     .doc()?
                     .inspect()
@@ -368,8 +380,50 @@ impl Session {
                     &json!({ "ok": true, "path": path, "bytes": bytes.len(), "clips": clips }),
                 ))
             }
-            "anim_script" => Ok(text(&json!({ "ops": self.doc()?.ops() }))),
+            "anim_script" => {
+                let doc = self.doc()?;
+                let mut body = json!({ "ops": doc.ops() });
+                if !doc.load_warnings().is_empty() {
+                    body["warnings"] = json!(doc.load_warnings());
+                }
+                Ok(text(&body))
+            }
             other => Err(format!("unknown tool: {other}")),
+        }
+    }
+}
+
+/// Tools that change the open model: on a panic their partial changes are rolled back.
+const MUTATING_TOOLS: &[&str] = &[
+    "anim_set_pivot",
+    "anim_parent",
+    "anim_clip",
+    "anim_remove_clip",
+    "anim_apply",
+];
+
+/// Runs one tool call so that a panic (a bug, or a file the loader did not foresee) becomes a
+/// tool error instead of killing the server and losing the session.
+fn guarded<T>(
+    session: &mut Session,
+    name: &str,
+    call: impl FnOnce(&mut Session) -> Result<T, String>,
+) -> Result<T, String> {
+    let snapshot = MUTATING_TOOLS.contains(&name).then(|| session.doc.clone());
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(session))) {
+        Ok(result) => result,
+        Err(payload) => {
+            if let Some(doc) = snapshot {
+                session.doc = doc;
+            }
+            let reason = payload
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".into());
+            Err(format!(
+                "internal error in {name}: {reason}. The open model is unchanged by this call; please report the bug"
+            ))
         }
     }
 }
@@ -412,10 +466,7 @@ fn handle(session: &mut Session, message: Value) -> Option<Value> {
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     Some(match method {
         "initialize" => {
-            let version = params
-                .get("protocolVersion")
-                .and_then(Value::as_str)
-                .unwrap_or(DEFAULT_PROTOCOL);
+            let version = negotiate_protocol(params.get("protocolVersion").and_then(Value::as_str));
             response(
                 id,
                 json!({
@@ -434,7 +485,7 @@ fn handle(session: &mut Session, message: Value) -> Option<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-            let (content, is_error) = match session.call(name, args) {
+            let (content, is_error) = match guarded(session, name, |s| s.call(name, args)) {
                 Ok((body, image)) => {
                     let mut content = vec![json!({ "type": "text", "text": body })];
                     if let Some(png) = image {
@@ -479,4 +530,135 @@ pub fn serve() -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> Session {
+        Session {
+            doc: None,
+            source: None,
+        }
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(format!(
+            "{}/../../tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+    }
+
+    fn call(session: &mut Session, id: u64, tool: &str, args: Value) -> Value {
+        handle(
+            session,
+            json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool, "arguments": args } }),
+        )
+        .expect("a reply")
+    }
+
+    fn initialize(version: Value) -> Value {
+        let reply = handle(
+            &mut session(),
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": version } }),
+        )
+        .unwrap();
+        reply["result"]["protocolVersion"].clone()
+    }
+
+    #[test]
+    fn initialize_negotiates_a_supported_protocol_version() {
+        assert_eq!(initialize(json!("2025-06-18")), json!("2025-06-18"));
+        assert_eq!(initialize(json!("2024-11-05")), json!("2024-11-05"));
+        let newest = json!(SUPPORTED_PROTOCOLS[0]);
+        assert_eq!(initialize(json!("1999-01-01")), newest);
+        assert_eq!(initialize(json!("2099-12-31")), newest);
+        assert_eq!(initialize(Value::Null), newest);
+    }
+
+    #[test]
+    fn a_panic_becomes_a_tool_error_and_rolls_back_the_model() {
+        let mut s = session();
+        let r = call(
+            &mut s,
+            1,
+            "anim_open",
+            json!({ "path": fixture("walker.glb") }),
+        );
+        assert_eq!(r["result"]["isError"], json!(false), "{r}");
+        let before = s.doc.as_ref().unwrap().inspect().parts.len();
+        let result: Result<(), String> = guarded(&mut s, "anim_apply", |s| {
+            s.doc.as_mut().unwrap().apply_all(vec![]).unwrap();
+            s.doc = None;
+            panic!("boom");
+        });
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("internal error") && err.contains("boom"),
+            "{err}"
+        );
+        assert_eq!(s.doc.as_ref().unwrap().inspect().parts.len(), before);
+    }
+
+    #[test]
+    fn a_malformed_file_is_an_error_and_the_server_keeps_its_session() {
+        let dir = std::env::temp_dir().join(format!("tritou-anim-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes = std::fs::read(fixture("walker.glb")).unwrap();
+        let json_len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+        let mut root: Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+        root["nodes"][0]["children"] = json!([999]);
+        let mut text = serde_json::to_vec(&root).unwrap();
+        while !text.len().is_multiple_of(4) {
+            text.push(b' ');
+        }
+        let bin = &bytes[20 + json_len..];
+        let mut out = Vec::new();
+        out.extend_from_slice(&bytes[0..8]);
+        out.extend_from_slice(&((12 + 8 + text.len() + bin.len()) as u32).to_le_bytes());
+        out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"JSON");
+        out.extend_from_slice(&text);
+        out.extend_from_slice(bin);
+        let bad = dir.join("bad.glb");
+        std::fs::write(&bad, out).unwrap();
+
+        let mut s = session();
+        call(
+            &mut s,
+            1,
+            "anim_open",
+            json!({ "path": fixture("walker.glb") }),
+        );
+        let r = call(&mut s, 2, "anim_open", json!({ "path": bad }));
+        assert_eq!(r["result"]["isError"], json!(true), "{r}");
+        assert!(r.to_string().contains("node 999"), "{r}");
+        let r = call(&mut s, 3, "anim_inspect", json!({}));
+        assert_eq!(r["result"]["isError"], json!(false), "{r}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_creates_missing_directories_and_returns_the_absolute_path() {
+        let dir = std::env::temp_dir().join(format!("tritou-anim-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = dir.join("not/yet/there/walker.glb");
+        let mut s = session();
+        call(
+            &mut s,
+            1,
+            "anim_open",
+            json!({ "path": fixture("walker.glb") }),
+        );
+        let r = call(&mut s, 2, "anim_export", json!({ "path": target }));
+        assert_eq!(r["result"]["isError"], json!(false), "{r}");
+        let body: Value =
+            serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let written = PathBuf::from(body["path"].as_str().unwrap());
+        assert!(written.is_absolute(), "{written:?}");
+        assert!(written.is_file(), "{written:?}");
+        assert_eq!(written, std::fs::canonicalize(&target).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

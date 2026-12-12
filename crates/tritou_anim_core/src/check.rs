@@ -42,6 +42,9 @@ fn r4(v: f64) -> f64 {
     (v * 10_000.0).round() / 10_000.0
 }
 
+/// Overlap depth of two point sets along 15 candidate separating axes: world X/Y/Z, the frame
+/// axes of both parts and their cross products. This is the oriented-bounding-box test, not a
+/// convex-hull one: parts separated only along another direction still overlap here.
 fn penetration(a: &[DVec3], b: &[DVec3], ma: &DMat4, mb: &DMat4) -> f64 {
     let mut axes: Vec<DVec3> = vec![DVec3::X, DVec3::Y, DVec3::Z];
     let ua = [
@@ -188,7 +191,7 @@ impl Document {
             tolerance: r4(tolerance),
             collisions,
             below_ground,
-            method: "Convex-hull overlap of each pair of parts that move relative to each other, compared with the rest pose (overlap already present at rest is ignored). Concave parts are treated as convex, so a reported pair is a candidate to look at, not a proof.",
+            method: "Box overlap of each pair of parts that move relative to each other: a separating-axis test on 15 axes only (world X/Y/Z, each part's own X/Y/Z and their cross products), i.e. roughly their oriented bounding boxes, coarser than their convex hulls. Compared with the rest pose (overlap already present at rest is ignored). Thin, diagonal or concave parts can be reported without touching, so a reported pair is a candidate to look at in the preview, not a proof.",
         })
     }
 }

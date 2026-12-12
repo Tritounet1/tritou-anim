@@ -38,7 +38,11 @@ fn shared_mesh_glb() -> Vec<u8> {
         "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }],
         "buffers": [{ "byteLength": 36 }]
     });
-    let mut text = serde_json::to_vec(&json).unwrap();
+    glb_from(&json, &bin)
+}
+
+fn glb_from(json: &serde_json::Value, bin: &[u8]) -> Vec<u8> {
+    let mut text = serde_json::to_vec(json).unwrap();
     while !text.len().is_multiple_of(4) {
         text.push(b' ');
     }
@@ -52,7 +56,7 @@ fn shared_mesh_glb() -> Vec<u8> {
     out.extend_from_slice(&text);
     out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
     out.extend_from_slice(b"BIN\0");
-    out.extend_from_slice(&bin);
+    out.extend_from_slice(bin);
     out
 }
 
@@ -153,6 +157,68 @@ fn parent_keeps_world_placement_and_pivot_of_parent_keeps_children() {
     validate(&doc.to_glb());
 }
 
+/// Scene 0 shows `a` and `b`, scene 1 shows `b` and `c`; `d` is a child of `b`.
+fn two_scenes_glb() -> Vec<u8> {
+    let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let bin: Vec<u8> = positions.iter().flat_map(|v| v.to_le_bytes()).collect();
+    glb_from(
+        &json!({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [{ "nodes": [0, 1] }, { "nodes": [1, 2] }],
+            "nodes": [
+                { "name": "a", "mesh": 0 },
+                { "name": "b", "mesh": 0, "children": [3], "translation": [2.0, 0.0, 0.0] },
+                { "name": "c", "mesh": 0, "translation": [4.0, 0.0, 0.0] },
+                { "name": "d", "mesh": 0, "translation": [0.0, 1.0, 0.0] }
+            ],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+            "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] }],
+            "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }],
+            "buffers": [{ "byteLength": 36 }]
+        }),
+        &bin,
+    )
+}
+
+fn scene_roots(doc: &Document) -> Vec<Vec<String>> {
+    validate(&doc.to_glb())
+        .scenes()
+        .map(|s| {
+            let mut names: Vec<String> = s.nodes().map(|n| n.name().unwrap().to_string()).collect();
+            names.sort();
+            names
+        })
+        .collect()
+}
+
+#[test]
+fn moving_a_part_to_the_root_keeps_it_in_its_own_scenes() {
+    let mut doc = Document::from_glb(&two_scenes_glb()).unwrap();
+    // `c` is already a root of scene 1: nothing to do, it must not jump to scene 0.
+    doc.apply(op(json!({ "op": "parent", "part": "c" })))
+        .unwrap();
+    assert_eq!(scene_roots(&doc), [vec!["a", "b"], vec!["b", "c"]]);
+    // `d` is shown in both scenes through `b`: as a root it must stay in both.
+    doc.apply(op(json!({ "op": "parent", "part": "d" })))
+        .unwrap();
+    assert_eq!(
+        scene_roots(&doc),
+        [vec!["a", "b", "d"], vec!["b", "c", "d"]]
+    );
+    assert!(close(part(&doc.inspect(), "d").pivot, [2.0, 1.0, 0.0]));
+    // `c` under `b`, then back to the root: it is shown in b's scenes.
+    doc.apply(op(json!({ "op": "parent", "part": "c", "parent": "b" })))
+        .unwrap();
+    assert_eq!(scene_roots(&doc), [vec!["a", "b", "d"], vec!["b", "d"]]);
+    doc.apply(op(json!({ "op": "parent", "part": "c" })))
+        .unwrap();
+    assert_eq!(
+        scene_roots(&doc),
+        [vec!["a", "b", "c", "d"], vec!["b", "c", "d"]]
+    );
+}
+
 #[test]
 fn parent_refuses_cycles() {
     let mut doc = walker();
@@ -192,6 +258,66 @@ fn spin_clip_is_subdivided_and_loops_cleanly() {
     assert!((clip.duration - 4.0).abs() < 1e-6);
 }
 
+/// Largest angle (degrees) between the exported, slerped rotation and the XYZ Euler path from
+/// `from` to `to` over one second.
+fn euler_path_deviation(from: [f64; 3], to: [f64; 3]) -> f64 {
+    use glam::{DQuat, EulerRot};
+    let euler = |v: [f64; 3]| {
+        DQuat::from_euler(
+            EulerRot::XYZ,
+            v[0].to_radians(),
+            v[1].to_radians(),
+            v[2].to_radians(),
+        )
+    };
+    let mut doc = walker();
+    doc.apply(op(json!({
+        "op": "clip", "name": "turn",
+        "tracks": [{ "part": "head", "channel": "rotation", "keys": [{ "t": 0, "v": from }, { "t": 1, "v": to }] }]
+    })))
+    .unwrap();
+    let gltf = validate(&doc.to_glb());
+    let blob = gltf.blob.clone().unwrap();
+    let channel = gltf.animations().next().unwrap().channels().next().unwrap();
+    let reader = channel.reader(|_| Some(&blob));
+    let times: Vec<f64> = reader.read_inputs().unwrap().map(f64::from).collect();
+    let quats: Vec<DQuat> = match reader.read_outputs().unwrap() {
+        gltf::animation::util::ReadOutputs::Rotations(r) => r
+            .into_f32()
+            .map(|q| DQuat::from_xyzw(q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64))
+            .collect(),
+        _ => panic!("rotations expected"),
+    };
+    let rest = euler([0.0; 3]);
+    (0..=200)
+        .map(|i| {
+            let t = i as f64 / 200.0;
+            let k = times.partition_point(|&x| x <= t).clamp(1, times.len() - 1) - 1;
+            let f = ((t - times[k]) / (times[k + 1] - times[k])).clamp(0.0, 1.0);
+            let played = quats[k].slerp(quats[k + 1], f);
+            let wanted = rest * euler([0, 1, 2].map(|c| from[c] + (to[c] - from[c]) * t));
+            played.angle_between(wanted).to_degrees()
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn combined_rotations_follow_their_euler_path() {
+    for (from, to) in [
+        ([0.0, 0.0, 0.0], [90.0, 90.0, 0.0]),
+        ([0.0, 0.0, 0.0], [90.0, 90.0, 90.0]),
+        ([0.0, 0.0, 0.0], [45.0, 45.0, 0.0]),
+        ([10.0, -30.0, 0.0], [180.0, 60.0, 20.0]),
+        ([0.0, 0.0, 0.0], [0.0, 360.0, 0.0]),
+    ] {
+        let deviation = euler_path_deviation(from, to);
+        assert!(
+            deviation < 1.5,
+            "{from:?} -> {to:?} strays {deviation:.2} degrees from its Euler path"
+        );
+    }
+}
+
 #[test]
 fn loop_with_a_jump_warns_and_duration_adds_a_hold_key() {
     let mut doc = walker();
@@ -225,6 +351,31 @@ fn relative_translation_is_added_to_the_rest_pose() {
         _ => panic!("translations expected"),
     };
     assert_eq!(values, vec![[3.0, 0.0, 0.0], [3.0, 1.0, 0.0]]);
+}
+
+#[test]
+fn relative_translation_is_in_the_parent_frame() {
+    let mut doc = Document::from_glb(&shared_mesh_glb()).unwrap();
+    doc.apply_all(vec![
+        op(json!({ "op": "parent", "part": "wheel_1", "parent": "wheel_2" })),
+        op(json!({
+            "op": "clip", "name": "slide",
+            "tracks": [{ "part": "wheel_1", "channel": "translation", "keys": [{ "t": 0, "v": [0, 0, 0] }, { "t": 1, "v": [1, 0, 0] }] }]
+        })),
+    ])
+    .unwrap();
+    // wheel_2 is at x = 3 with scale x 2: wheel_1 (world x = 0) sits at local x = -1.5 ...
+    let rest = part(&doc.inspect(), "wheel_1").local.translation;
+    assert!(close(rest, [-1.5, 0.0, 0.0]), "{rest:?}");
+    let gltf = validate(&doc.to_glb());
+    let blob = gltf.blob.clone().unwrap();
+    let channel = gltf.animations().next().unwrap().channels().next().unwrap();
+    let values: Vec<[f32; 3]> = match channel.reader(|_| Some(&blob)).read_outputs().unwrap() {
+        gltf::animation::util::ReadOutputs::Translations(t) => t.collect(),
+        _ => panic!("translations expected"),
+    };
+    // ... and the key [1, 0, 0] is added in that scaled frame: 2 m in world space, not 1 m.
+    assert_eq!(values, vec![[-1.5, 0.0, 0.0], [-0.5, 0.0, 0.0]]);
 }
 
 #[test]
@@ -404,6 +555,37 @@ fn animated_export_has_a_single_scene_root_for_bevy() {
             .count(),
         13
     );
+}
+
+#[test]
+fn re_editing_an_exported_file_does_not_nest_the_root_again() {
+    let mut doc = walker();
+    doc.apply(op(json!({
+        "op": "clip", "name": "nod",
+        "tracks": [{ "part": "head", "channel": "rotation", "keys": [{ "t": 0, "v": [0, 0, 0] }, { "t": 1, "v": [0, 0, 10] }] }]
+    })))
+    .unwrap();
+    let mut doc = Document::from_glb(&doc.to_glb()).unwrap();
+    // A part moved back to the scene root sits next to the `root` wrapper.
+    doc.apply(op(json!({ "op": "parent", "part": "antenna" })))
+        .unwrap();
+    let before = doc.inspect();
+    let out = Document::from_glb(&doc.to_glb()).unwrap().to_glb();
+    let gltf = validate(&out);
+    let roots: Vec<_> = gltf.scenes().next().unwrap().nodes().collect();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].name(), Some("root"));
+    assert_eq!(roots[0].children().count(), 13);
+    let after = Document::from_glb(&out).unwrap().inspect();
+    assert!(after.parts.iter().all(|p| p.name != "root_1"));
+    assert_eq!(after.parts.len(), 14);
+    for p in before.parts.iter().filter(|p| p.bounds.is_some()) {
+        let q = part(&after, &p.name);
+        assert!(close(
+            p.bounds.as_ref().unwrap().min,
+            q.bounds.as_ref().unwrap().min
+        ));
+    }
 }
 
 #[test]

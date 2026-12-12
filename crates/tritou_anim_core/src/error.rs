@@ -2,7 +2,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum AnimError {
-    #[error("not a GLB file: {0}")]
+    #[error("invalid GLB file: {0}")]
     InvalidGlb(String),
     #[error("unsupported glTF content: {0}")]
     Unsupported(String),

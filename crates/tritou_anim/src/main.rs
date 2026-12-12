@@ -1,6 +1,6 @@
 mod mcp;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -44,8 +44,11 @@ enum Command {
         frames: usize,
         #[arg(long, value_delimiter = ',')]
         times: Vec<f64>,
+        /// Camera angle around +Y in degrees. For a model facing +Z: -90 front, 90 back,
+        /// 0 from +X (a character's left side), 180 from -X; -60 is a three-quarter front view
         #[arg(long, default_value_t = -60.0, allow_negative_numbers = true)]
         azimuth: f64,
+        /// Camera height angle in degrees: 0 level, 90 top view
         #[arg(long, default_value_t = 25.0, allow_negative_numbers = true)]
         elevation: f64,
         #[arg(long, default_value_t = 1.0)]
@@ -70,11 +73,28 @@ fn load(path: &PathBuf) -> Result<Document, String> {
     Document::from_glb(&bytes).map_err(|e| e.to_string())
 }
 
+/// Writes `bytes` to `path`, creating missing parent directories, and returns the absolute path
+/// that was written.
+pub(crate) fn write_output(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let absolute =
+        std::path::absolute(path).map_err(|e| format!("cannot resolve {}: {e}", path.display()))?;
+    if let Some(dir) = absolute.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create directory {}: {e}", dir.display()))?;
+    }
+    std::fs::write(&absolute, bytes)
+        .map_err(|e| format!("cannot write {}: {e}", absolute.display()))?;
+    Ok(std::fs::canonicalize(&absolute).unwrap_or(absolute))
+}
+
 fn fmt3(v: [f64; 3]) -> String {
     format!("({:.3}, {:.3}, {:.3})", v[0], v[1], v[2])
 }
 
 fn print_inspection(report: &Inspection) {
+    for warning in &report.warnings {
+        eprintln!("warning: {warning}");
+    }
     println!("{}", report.conventions);
     println!();
     println!(
@@ -137,6 +157,9 @@ fn run(cli: Cli) -> Result<(), String> {
             output,
         } => {
             let mut doc = load(&input)?;
+            for warning in doc.load_warnings() {
+                eprintln!("warning: {warning}");
+            }
             let text = std::fs::read_to_string(&script)
                 .map_err(|e| format!("cannot read {}: {e}", script.display()))?;
             let ops = parse_script(&text).map_err(|e| e.to_string())?;
@@ -145,16 +168,18 @@ fn run(cli: Cli) -> Result<(), String> {
                 eprintln!("warning: {warning}");
             }
             let bytes = doc.to_glb();
-            std::fs::write(&output, &bytes)
-                .map_err(|e| format!("cannot write {}: {e}", output.display()))?;
+            let written = write_output(&output, &bytes)?;
             eprintln!(
                 "applied {count} operations, wrote {} ({} bytes)",
-                output.display(),
+                written.display(),
                 bytes.len()
             );
         }
         Command::Script { input } => {
             let doc = load(&input)?;
+            for warning in doc.load_warnings() {
+                eprintln!("warning: {warning}");
+            }
             let script = serde_json::json!({ "ops": doc.ops() });
             println!(
                 "{}",
@@ -189,11 +214,10 @@ fn run(cli: Cli) -> Result<(), String> {
             let image = doc
                 .render(clip.as_deref(), &times, &opts)
                 .map_err(|e| e.to_string())?;
-            std::fs::write(&output, image.to_png())
-                .map_err(|e| format!("cannot write {}: {e}", output.display()))?;
+            let written = write_output(&output, &image.to_png())?;
             eprintln!(
                 "wrote {} ({}x{}, times {:?})",
-                output.display(),
+                written.display(),
                 image.width,
                 image.height,
                 times

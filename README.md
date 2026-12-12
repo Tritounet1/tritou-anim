@@ -18,7 +18,7 @@ Forma (or other)  ──GLB with parts──▶  tritou-anim  ──animated GLB
 | Pivots (bounding-box anchors or explicit point), without moving the geometry | Named sockets, clip presets (`spin`, `recoil`…) (v0.3) |
 | Hierarchy (`parent`) without moving the parts | Rigid skeleton, then smooth weights, IK, VAT export |
 | Clips: rotation / translation / scale, `linear` or `step`, looping, duration | Separate `.gltf` + `.bin` files, quantized or Draco meshes |
-| Rotations > 180° split automatically (a full turn is 0 → 360) | |
+| Rotations split automatically: a full turn is 0 → 360, and keys turning several axes at once follow their Euler path | |
 | **Preview**: PNG contact sheet of several instants of a clip, software rendering (no GPU) | |
 | **Check**: parts that interpenetrate or sink below the ground during a clip | |
 | Meshes shared by Forma (deduplicated wheels) handled | |
@@ -44,6 +44,7 @@ tritou-anim inspect model.glb --json
 tritou-anim apply model.glb -s script.json -o model_animated.glb
 tritou-anim script model_animated.glb    # the embedded script, to replay on a new version of the model
 tritou-anim render model_animated.glb --clip walk -o walk.png   # 6-frame contact sheet (--frames, --times 0,0.5)
+tritou-anim render model.glb --azimuth -90 --elevation 0 -o front.png   # front view of a model facing +Z
 tritou-anim check model_animated.glb --clip walk                # interpenetrations and parts below the ground
 tritou-anim mcp                          # MCP server on stdio
 ```
@@ -77,24 +78,34 @@ claude mcp add tritou-anim -- /path/to/tritou-anim mcp
 | `anim_apply` | Several operations at once, all or nothing |
 | `anim_preview` | PNG contact sheet of several instants of a clip (or of the rest pose), same camera for every frame |
 | `anim_check` | Parts that interpenetrate more than at rest, or go below the ground, during a clip |
-| `anim_export` | Writes the animated GLB |
+| `anim_export` | Writes the animated GLB (creating missing directories) and returns its absolute path |
 | `anim_script` | The replayable script of the applied operations |
 
 The server sends its instructions to the model on initialization (conventions, order of work): after each clip,
 the model looks at the preview and runs the check before exporting.
 
+## Preview camera
+
+`azimuth` turns the camera around +Y: it looks from direction `(cos a, 0, -sin a)`. For a model that faces +Z
+(Forma characters do): `-90` is the front view, `90` the back, `0` the side seen from +X (the character's left),
+`180` the side seen from -X. The default, `-60`, is a three-quarter front view from the +X side. `elevation` is the
+height angle: `0` level, `90` top view (default `25`).
+
 ## Collision check
 
 `check` samples the clip (48 instants by default) and compares every pair of parts that move relative to each
 other against the rest pose: an overlap already present at rest (a boot inside a leg) is ignored, only what the
-animation adds is reported, beyond a tolerance of 1 % of the model size. Parts are treated as their convex hull: a
-reported pair is something to look at (preview at the reported time), not a proof. An intended slide (a barrel
+animation adds is reported, beyond a tolerance of 1 % of the model size. The overlap test is coarse: a
+separating-axis test on 15 axes only (world axes, each part's own axes and their cross products), which amounts to
+comparing oriented bounding boxes, not convex hulls. Thin, diagonal or concave parts can therefore be reported
+without touching: a reported pair is something to look at (preview at the reported time), not a proof. An intended slide (a barrel
 recoiling into its mantlet) is reported too. The ground is the lowest point of the rest pose.
 
 ## Operations
 
-A script is `{"ops": [...]}` (or the list itself). All coordinates are in **world space**, glTF:
-**+Y up**, metres, right-handed.
+A script is `{"ops": [...]}` (or the list itself). glTF conventions: **+Y up**, metres, right-handed.
+Pivot points (`anchor`, `at`, `offset`) are in **world space**; clip key values are **local** to the part (see
+below).
 
 ```jsonc
 { "op": "set_pivot", "part": "turret", "anchor": "bottom" }
@@ -115,7 +126,10 @@ A script is `{"ops": [...]}` (or the list itself). All coordinates are in **worl
   `mode` `relative` (default) | `absolute`.
 * In `relative` mode, `v` is added to the rest pose: an offset for translation, a rotation applied after the rest
   rotation (XYZ Euler angles in degrees, around the part's own axes), a factor for scale.
-  `[0, 0, 0]` is therefore the rest pose.
+  `[0, 0, 0]` is therefore the rest pose. In `absolute` mode, `v` is the part's local value.
+* Translation keys are in the **parent's frame**, not in world space: under a rotated or scaled parent the offset
+  turns and scales with it. They match world axes only for a part at the scene root, or whose ancestors have no
+  rotation or scale (the usual case after `set_pivot` and `parent` on a Forma model, which only add translations).
 * A looping clip must end the way it starts, otherwise the tool warns (the part would jump at each loop).
 * Order of work: pivots and hierarchy **before** clips. Moving the pivot of a part that is already animated is
   refused, rather than silently breaking the clip.
@@ -125,7 +139,7 @@ A script is `{"ops": [...]}` (or the list itself). All coordinates are in **worl
 ## In Bevy (0.20)
 
 On export, an animated model with several roots is grouped under a `root` node: Bevy then creates **a single**
-`AnimationPlayer` per model. Looping is stored in `extras.loop` of each animation; the game decides whether to call
+`AnimationPlayer` per model. Re-exporting an edited file reuses that node rather than nesting a new one. Looping is stored in `extras.loop` of each animation; the game decides whether to call
 `repeat()`.
 
 ```rust

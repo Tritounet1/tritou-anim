@@ -318,13 +318,10 @@ impl Document {
     fn reparent(&mut self, part: &str, parent: Option<&str>) -> Result<Vec<String>> {
         let child = self.find_part(part)?;
         let parent = parent.map(|p| self.find_part(p)).transpose()?;
-        let is_root = self.parents()[child].is_none()
-            && self
-                .array("scenes")
-                .get(self.default_scene())
-                .and_then(|s| s.get("nodes"))
-                .and_then(Value::as_array)
-                .is_some_and(|n| n.iter().any(|v| v.as_u64() == Some(child as u64)));
+        // Scenes that show the part (as a root, or through its top ancestor): moved to the root,
+        // it must stay in those scenes, not jump to the default one.
+        let scenes = self.scenes_showing(child);
+        let is_root = self.parents()[child].is_none() && !scenes.is_empty();
         if self.parents()[child] == parent && (parent.is_some() || is_root) {
             return Ok(Vec::new());
         }
@@ -373,7 +370,18 @@ impl Document {
                     children.push(json!(child));
                 }
             }
-            None => self.scene_roots_mut().push(json!(child)),
+            None if scenes.is_empty() => self.scene_roots_mut().push(json!(child)),
+            None => {
+                for s in scenes {
+                    let scene = &mut self.array_mut("scenes")[s];
+                    if !scene["nodes"].is_array() {
+                        scene["nodes"] = json!([]);
+                    }
+                    if let Some(nodes) = scene["nodes"].as_array_mut() {
+                        nodes.push(json!(child));
+                    }
+                }
+            }
         }
         self.set_local_trs(child, t, r.normalize(), s);
         Ok(Vec::new())
@@ -579,20 +587,59 @@ impl Document {
     }
 }
 
+/// Largest angle, in degrees, that a slerped segment may stray from the XYZ Euler path the keys
+/// describe before it is split.
+const EULER_PATH_TOLERANCE_DEG: f64 = 1.0;
+const MAX_STEPS_PER_SEGMENT: usize = 64;
+
+fn lerp3(a: [f64; 3], b: [f64; 3], f: f64) -> [f64; 3] {
+    [0, 1, 2].map(|c| a[c] + (b[c] - a[c]) * f)
+}
+
+/// How far (degrees) `steps` equal slerped sub-segments stray from the Euler path `a` -> `b`.
+/// A constant rest rotation multiplied on the left changes nothing, so this holds for both modes.
+fn euler_path_deviation(a: [f64; 3], b: [f64; 3], steps: usize) -> f64 {
+    let mut worst = 0.0f64;
+    for s in 0..steps {
+        let (f0, f1) = (s as f64 / steps as f64, (s + 1) as f64 / steps as f64);
+        let (q0, q1) = (euler_deg(lerp3(a, b, f0)), euler_deg(lerp3(a, b, f1)));
+        for k in [0.25, 0.5, 0.75] {
+            let played = q0.slerp(q1, k);
+            let wanted = euler_deg(lerp3(a, b, f0 + (f1 - f0) * k));
+            worst = worst.max(played.angle_between(wanted).to_degrees());
+        }
+    }
+    worst
+}
+
+/// Number of sub-segments between two rotation keys: at most 90 degrees per axis (so a full turn
+/// does not collapse into the short way round) and, when several axes change together, enough
+/// for the slerp to follow the Euler path within `EULER_PATH_TOLERANCE_DEG`.
+fn rotation_steps(a: [f64; 3], b: [f64; 3]) -> usize {
+    let deltas = [0, 1, 2].map(|c| (b[c] - a[c]).abs());
+    let largest = deltas.iter().copied().fold(0.0f64, f64::max);
+    let mut steps = ((largest / 90.0).ceil() as usize).max(1);
+    if deltas.iter().filter(|d| **d > 1e-9).count() >= 2 {
+        while steps < MAX_STEPS_PER_SEGMENT
+            && euler_path_deviation(a, b, steps) > EULER_PATH_TOLERANCE_DEG
+        {
+            steps += 1;
+        }
+    }
+    steps
+}
+
 fn subdivide_rotation(keys: &[Key]) -> Vec<Key> {
     let mut out = Vec::with_capacity(keys.len());
     for (i, key) in keys.iter().enumerate() {
         if i > 0 {
             let prev = &keys[i - 1];
-            let delta = (0..3)
-                .map(|c| (key.v[c] - prev.v[c]).abs())
-                .fold(0.0f64, f64::max);
-            let steps = (delta / 90.0).ceil() as usize;
+            let steps = rotation_steps(prev.v, key.v);
             for s in 1..steps {
                 let f = s as f64 / steps as f64;
                 out.push(Key {
                     t: prev.t + (key.t - prev.t) * f,
-                    v: [0, 1, 2].map(|c| prev.v[c] + (key.v[c] - prev.v[c]) * f),
+                    v: lerp3(prev.v, key.v, f),
                 });
             }
         }

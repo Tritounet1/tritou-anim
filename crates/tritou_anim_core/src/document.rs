@@ -33,6 +33,8 @@ pub struct Document {
     pub(crate) json: Value,
     pub(crate) bin: Vec<u8>,
     pub(crate) ops: Vec<Op>,
+    /// Problems found while loading that did not prevent it (reported by `inspect`).
+    pub(crate) load_warnings: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -104,6 +106,41 @@ fn index_of(value: Option<&Value>) -> Option<usize> {
     value.and_then(Value::as_u64).map(|v| v as usize)
 }
 
+/// End (exclusive) of `count` elements of `size` bytes, `stride` apart, starting at `offset`;
+/// `None` on overflow.
+fn span_end(offset: usize, stride: usize, count: usize, size: usize) -> Option<usize> {
+    if count == 0 {
+        return Some(offset);
+    }
+    offset
+        .checked_add(stride.checked_mul(count - 1)?)?
+        .checked_add(size)
+}
+
+fn component_size(component_type: u64) -> Option<usize> {
+    match component_type {
+        5120 | 5121 => Some(1),
+        5122 | 5123 => Some(2),
+        5125 | 5126 => Some(4),
+        _ => None,
+    }
+}
+
+/// Size in bytes of one element (matrix columns are padded to 4 bytes).
+fn element_size(ty: &str, component: usize) -> Option<usize> {
+    let pad4 = |n: usize| n.div_ceil(4) * 4;
+    Some(match ty {
+        "SCALAR" => component,
+        "VEC2" => 2 * component,
+        "VEC3" => 3 * component,
+        "VEC4" => 4 * component,
+        "MAT2" => 2 * pad4(2 * component),
+        "MAT3" => 3 * pad4(3 * component),
+        "MAT4" => 4 * pad4(4 * component),
+        _ => return None,
+    })
+}
+
 fn f32_json(v: f64) -> Value {
     json!(v as f32)
 }
@@ -111,13 +148,195 @@ fn f32_json(v: f64) -> Value {
 impl Document {
     pub fn from_glb(bytes: &[u8]) -> Result<Self> {
         let Glb { json, bin } = glb::parse(bytes)?;
+        let mut load_warnings = Vec::new();
         let ops = match json.pointer("/asset/extras/tritou_anim/ops") {
-            Some(v) => serde_json::from_value(v.clone()).unwrap_or_default(),
+            Some(v) => serde_json::from_value(v.clone()).unwrap_or_else(|e| {
+                let version = json
+                    .pointer("/asset/extras/tritou_anim/version")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                load_warnings.push(format!(
+                    "the operation script embedded in this file (written by tritou-anim {version}) could not be read and is ignored: {e}. \
+Its clips and pivots are still in the model, but exporting will embed only the operations applied from now on"
+                ));
+                Vec::new()
+            }),
             None => Vec::new(),
         };
-        let mut doc = Self { json, bin, ops };
+        let mut doc = Self {
+            json,
+            bin,
+            ops,
+            load_warnings,
+        };
+        doc.validate()?;
         doc.normalize_matrices();
         Ok(doc)
+    }
+
+    /// Refuses files whose cross-references point nowhere or whose data overruns the binary
+    /// buffer, so that the rest of the code can index nodes, meshes and accessors safely.
+    fn validate(&self) -> Result<()> {
+        let bad = |msg: String| Err(AnimError::InvalidGlb(msg));
+        if !self.json.is_object() {
+            return bad("the JSON chunk is not an object".into());
+        }
+        for (key, what) in [
+            ("nodes", "node"),
+            ("scenes", "scene"),
+            ("meshes", "mesh"),
+            ("accessors", "accessor"),
+            ("bufferViews", "bufferView"),
+            ("buffers", "buffer"),
+            ("animations", "animation"),
+            ("skins", "skin"),
+        ] {
+            if let Some(i) = self.array(key).iter().position(|v| !v.is_object()) {
+                return bad(format!("{what} {i} is not an object"));
+            }
+        }
+        let count = |key: &str| self.array(key).len();
+        let (nodes, meshes, accessors, views) = (
+            count("nodes"),
+            count("meshes"),
+            count("accessors"),
+            count("bufferViews"),
+        );
+        let check =
+            |value: Option<&Value>, len: usize, what: &str, owner: &dyn Fn() -> String| match value
+            {
+                None => Ok(()),
+                Some(v) => match v.as_u64() {
+                    Some(i) if (i as u128) < len as u128 => Ok(()),
+                    _ => bad(format!(
+                        "{} refers to {what} {v}, but the file has {len} {what}s",
+                        owner()
+                    )),
+                },
+            };
+        let each = |value: Option<&Value>| -> Vec<Value> {
+            value.and_then(Value::as_array).cloned().unwrap_or_default()
+        };
+
+        if self.json.get("scene").is_some() {
+            check(self.json.get("scene"), count("scenes"), "scene", &|| {
+                "the default scene".into()
+            })?;
+        }
+        for (s, scene) in self.array("scenes").iter().enumerate() {
+            for v in each(scene.get("nodes")) {
+                check(Some(&v), nodes, "node", &|| format!("scene {s}"))?;
+            }
+        }
+        for (n, node) in self.array("nodes").iter().enumerate() {
+            let owner = || format!("node {n}");
+            for v in each(node.get("children")) {
+                check(Some(&v), nodes, "node", &owner)?;
+            }
+            check(node.get("mesh"), meshes, "mesh", &owner)?;
+            check(node.get("skin"), count("skins"), "skin", &owner)?;
+        }
+        for (m, mesh) in self.array("meshes").iter().enumerate() {
+            for (p, prim) in each(mesh.get("primitives")).iter().enumerate() {
+                let owner = || format!("mesh {m} primitive {p}");
+                let mut refs: Vec<Value> = prim
+                    .get("attributes")
+                    .and_then(Value::as_object)
+                    .map(|o| o.values().cloned().collect())
+                    .unwrap_or_default();
+                refs.extend(prim.get("indices").cloned());
+                for target in each(prim.get("targets")) {
+                    refs.extend(
+                        target
+                            .as_object()
+                            .into_iter()
+                            .flat_map(|o| o.values().cloned()),
+                    );
+                }
+                for v in refs {
+                    check(Some(&v), accessors, "accessor", &owner)?;
+                }
+            }
+        }
+        for (a, anim) in self.array("animations").iter().enumerate() {
+            let samplers = each(anim.get("samplers"));
+            for (c, ch) in each(anim.get("channels")).iter().enumerate() {
+                let owner = || format!("animation {a} channel {c}");
+                check(ch.get("sampler"), samplers.len(), "sampler", &owner)?;
+                check(ch.pointer("/target/node"), nodes, "node", &owner)?;
+            }
+            for (k, s) in samplers.iter().enumerate() {
+                let owner = || format!("animation {a} sampler {k}");
+                check(s.get("input"), accessors, "accessor", &owner)?;
+                check(s.get("output"), accessors, "accessor", &owner)?;
+            }
+        }
+        for (k, skin) in self.array("skins").iter().enumerate() {
+            let owner = || format!("skin {k}");
+            check(
+                skin.get("inverseBindMatrices"),
+                accessors,
+                "accessor",
+                &owner,
+            )?;
+            for v in each(skin.get("joints")) {
+                check(Some(&v), nodes, "node", &owner)?;
+            }
+        }
+        for (k, image) in self.array("images").iter().enumerate() {
+            check(image.get("bufferView"), views, "bufferView", &|| {
+                format!("image {k}")
+            })?;
+        }
+        for (k, view) in self.array("bufferViews").iter().enumerate() {
+            check(view.get("buffer"), count("buffers"), "buffer", &|| {
+                format!("bufferView {k}")
+            })?;
+            let start = index_of(view.get("byteOffset")).unwrap_or(0);
+            let len = index_of(view.get("byteLength")).unwrap_or(0);
+            if start
+                .checked_add(len)
+                .is_none_or(|end| end > self.bin.len())
+            {
+                return bad(format!("bufferView {k} overruns the binary buffer"));
+            }
+        }
+        for (k, acc) in self.array("accessors").iter().enumerate() {
+            let owner = || format!("accessor {k}");
+            check(acc.get("bufferView"), views, "bufferView", &owner)?;
+            check(
+                acc.pointer("/sparse/indices/bufferView"),
+                views,
+                "bufferView",
+                &owner,
+            )?;
+            check(
+                acc.pointer("/sparse/values/bufferView"),
+                views,
+                "bufferView",
+                &owner,
+            )?;
+            let Some(view) = index_of(acc.get("bufferView")).map(|v| &self.array("bufferViews")[v])
+            else {
+                continue;
+            };
+            let size = acc
+                .get("componentType")
+                .and_then(Value::as_u64)
+                .and_then(component_size)
+                .and_then(|c| element_size(acc.get("type").and_then(Value::as_str)?, c));
+            let Some(size) = size else {
+                return bad(format!("accessor {k} has an unknown componentType or type"));
+            };
+            let view_len = index_of(view.get("byteLength")).unwrap_or(0);
+            let stride = index_of(view.get("byteStride")).unwrap_or(size);
+            let count = index_of(acc.get("count")).unwrap_or(0);
+            let offset = index_of(acc.get("byteOffset")).unwrap_or(0);
+            if span_end(offset, stride, count, size).is_none_or(|end| end > view_len) {
+                return bad(format!("accessor {k} overruns its bufferView"));
+            }
+        }
+        Ok(())
     }
 
     fn normalize_matrices(&mut self) {
@@ -171,9 +390,55 @@ impl Document {
         })
     }
 
+    /// Whether `node` is a `root` wrapper added by an earlier export: marked as such (or, for
+    /// files from before the marker, named `root`/`root_N`), without mesh, transform or animation.
+    fn is_root_wrapper(&self, node: usize) -> bool {
+        let n = self.node(node);
+        let marked = n
+            .pointer("/extras/tritou_anim_root")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let legacy_name = n.get("name").and_then(Value::as_str).is_some_and(|name| {
+            name == "root"
+                || name
+                    .strip_prefix("root_")
+                    .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+        });
+        let (t, r, s) = self.local_trs(node);
+        (marked || legacy_name)
+            && ["mesh", "camera", "skin", "weights"]
+                .iter()
+                .all(|k| n.get(k).is_none())
+            && t.abs_diff_eq(DVec3::ZERO, 1e-9)
+            && r.abs_diff_eq(DQuat::IDENTITY, 1e-9)
+            && s.abs_diff_eq(DVec3::ONE, 1e-9)
+            && self.animated_channels(node).is_empty()
+    }
+
     fn wrap_scene_roots(&mut self) {
         let roots = self.scene_roots_mut().clone();
         if roots.len() <= 1 {
+            return;
+        }
+        let wrappers: Vec<usize> = roots
+            .iter()
+            .filter_map(|v| index_of(Some(v)))
+            .filter(|&r| self.is_root_wrapper(r))
+            .collect();
+        if let [wrapper] = wrappers[..] {
+            // Re-export of an edited file: reuse its wrapper instead of nesting a `root_1`.
+            let others: Vec<Value> = roots
+                .into_iter()
+                .filter(|v| index_of(Some(v)) != Some(wrapper))
+                .collect();
+            let node = self.node_mut(wrapper);
+            if !node["children"].is_array() {
+                node["children"] = json!([]);
+            }
+            if let Some(children) = node["children"].as_array_mut() {
+                children.extend(others);
+            }
+            *self.scene_roots_mut() = vec![json!(wrapper)];
             return;
         }
         let taken: BTreeSet<String> = (0..self.node_count()).map(|i| self.part_name(i)).collect();
@@ -182,13 +447,21 @@ impl Document {
             .find(|n| !taken.contains(n))
             .unwrap_or_else(|| "root".into());
         let nodes = self.array_mut("nodes");
-        nodes.push(json!({ "name": name, "children": roots }));
+        nodes.push(
+            json!({ "name": name, "children": roots, "extras": { "tritou_anim_root": true } }),
+        );
         let root = nodes.len() - 1;
         *self.scene_roots_mut() = vec![json!(root)];
     }
 
     pub fn ops(&self) -> &[Op] {
         &self.ops
+    }
+
+    /// Problems found while loading the file that did not prevent it, e.g. an embedded script
+    /// that could not be read.
+    pub fn load_warnings(&self) -> &[String] {
+        &self.load_warnings
     }
 
     pub(crate) fn array(&self, key: &str) -> &[Value] {
@@ -214,7 +487,8 @@ impl Document {
     }
 
     pub(crate) fn node(&self, i: usize) -> &Value {
-        &self.array("nodes")[i]
+        static NULL: Value = Value::Null;
+        self.array("nodes").get(i).unwrap_or(&NULL)
     }
 
     pub(crate) fn node_mut(&mut self, i: usize) -> &mut Value {
@@ -388,6 +662,28 @@ impl Document {
         }
     }
 
+    /// Indices of the scenes that list `node`'s top ancestor (or `node` itself) as a root.
+    pub(crate) fn scenes_showing(&self, node: usize) -> Vec<usize> {
+        let parents = self.parents();
+        let mut top = node;
+        for _ in 0..parents.len() {
+            match parents[top] {
+                Some(p) => top = p,
+                None => break,
+            }
+        }
+        self.array("scenes")
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                s.get("nodes")
+                    .and_then(Value::as_array)
+                    .is_some_and(|n| n.iter().any(|v| v.as_u64() == Some(top as u64)))
+            })
+            .map(|(k, _)| k)
+            .collect()
+    }
+
     pub(crate) fn detach(&mut self, i: usize) {
         for n in 0..self.node_count() {
             if let Some(children) = self
@@ -487,14 +783,18 @@ impl Document {
         if index_of(view.get("buffer")).unwrap_or(0) != 0 {
             return Err(AnimError::Unsupported("several buffers".into()));
         }
-        let offset = index_of(view.get("byteOffset")).unwrap_or(0)
-            + index_of(acc.get("byteOffset")).unwrap_or(0);
+        let offset = index_of(view.get("byteOffset"))
+            .unwrap_or(0)
+            .checked_add(index_of(acc.get("byteOffset")).unwrap_or(0));
         let stride = index_of(view.get("byteStride")).unwrap_or(comps * 4);
         let count = index_of(acc.get("count")).unwrap_or(0);
-        if count > 0 && offset + stride * (count - 1) + comps * 4 > self.bin.len() {
-            return Err(AnimError::InvalidGlb(format!(
-                "accessor {accessor} overruns the binary buffer"
-            )));
+        let overrun =
+            || AnimError::InvalidGlb(format!("accessor {accessor} overruns the binary buffer"));
+        let offset = offset.ok_or_else(overrun)?;
+        if count > 0
+            && span_end(offset, stride, count, comps * 4).is_none_or(|end| end > self.bin.len())
+        {
+            return Err(overrun());
         }
         Ok(FloatLayout {
             offset,
@@ -563,14 +863,16 @@ impl Document {
             .array("bufferViews")
             .get(view_index)
             .ok_or_else(|| AnimError::Unsupported(format!("bufferView {view_index} is missing")))?;
-        let offset = index_of(view.get("byteOffset")).unwrap_or(0)
-            + index_of(acc.get("byteOffset")).unwrap_or(0);
         let count = index_of(acc.get("count")).unwrap_or(0);
-        if offset + count * size > self.bin.len() {
+        let end = index_of(view.get("byteOffset"))
+            .unwrap_or(0)
+            .checked_add(index_of(acc.get("byteOffset")).unwrap_or(0))
+            .and_then(|offset| Some((offset, offset.checked_add(count.checked_mul(size)?)?)));
+        let Some((offset, _)) = end.filter(|&(_, end)| end <= self.bin.len()) else {
             return Err(AnimError::InvalidGlb(format!(
                 "accessor {accessor} overruns the binary buffer"
             )));
-        }
+        };
         Ok((0..count)
             .map(|k| {
                 let at = offset + k * size;
@@ -946,7 +1248,7 @@ impl Document {
             }
             let start = index_of(view.get("byteOffset")).unwrap_or(0);
             let len = index_of(view.get("byteLength")).unwrap_or(0);
-            let end = (start + len).min(self.bin.len());
+            let end = start.saturating_add(len).min(self.bin.len());
             let offset = new_bin.len();
             new_bin.extend_from_slice(&self.bin[start.min(end)..end]);
             let mut view = view.clone();
